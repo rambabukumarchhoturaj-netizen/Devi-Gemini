@@ -89,6 +89,7 @@
    const data = permissions || {};
    const parts = [
      "Mic: " + (data.microphone || "unknown"),
+     "Camera: " + (data.camera || "unknown"),
      "Location: " + (data.location || "unknown"),
      "Notifications: " + (data.notifications || "unknown")
    ];
@@ -214,6 +215,7 @@
         <h2>Permissions</h2>
         <div class="quick-actions">
           <button type="button" data-permission="microphone">🎙 Mic</button>
+          <button type="button" data-permission="camera">📷 Camera</button>
           <button type="button" data-permission="location">📍 Location</button>
           <button type="button" data-permission="notifications">🔔 Notifications</button>
         </div>

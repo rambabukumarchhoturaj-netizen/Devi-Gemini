@@ -313,7 +313,11 @@ public final class DeviGeminiClient {
     private void requireSuccess(int code, String response, String key)
             throws ApiException {
         if (code >= 200 && code < 300) return;
+        throw new ApiException(code, errorMessage(code, response, key));
+    }
 
+    /** Pure mapper so HTTP 400/401/403/404/429 handling is unit-testable. */
+    static String errorMessage(int code, String response, String key) {
         String safe = response == null ? "" : response;
         if (key != null && !key.isEmpty()) safe = safe.replace(key, "[redacted]");
         if (safe.length() > 240) safe = safe.substring(0, 240);
@@ -325,7 +329,7 @@ public final class DeviGeminiClient {
             : code == 429 ? "Rate limit/quota पूरी हुई"
             : "Gemini request असफल";
 
-        throw new ApiException(code, reason + " (HTTP " + code + ")"
-            + (safe.isEmpty() ? "" : ": " + safe));
+        return reason + " (HTTP " + code + ")"
+            + (safe.isEmpty() ? "" : ": " + safe);
     }
 }

@@ -547,6 +547,10 @@ public class MainActivity extends ComponentActivity {
                     requestPermissions(
                         new String[]{Manifest.permission.RECORD_AUDIO},
                         REQ_APP_PERMISSION);
+                } else if (which.equals("camera")) {
+                    requestPermissions(
+                        new String[]{Manifest.permission.CAMERA},
+                        REQ_APP_PERMISSION);
                 } else if (which.equals("location")) {
                     requestPermissions(new String[]{
                         Manifest.permission.ACCESS_FINE_LOCATION,
@@ -633,17 +637,37 @@ public class MainActivity extends ComponentActivity {
         JSONArray features = new JSONArray();
         features.put(featureJson("Chat (WebView)", geminiApiStatusText()));
         features.put(featureJson("Live Voice", liveVoiceStatusText()));
+        features.put(featureJson("Voice Assistant", liveVoiceStatusText()));
+        features.put(featureJson("Scan (camera)", cameraPermissionGranted()
+            ? "Connected · Camera permission"
+            : "Pending · Camera permission"));
         features.put(featureJson("Location queries", locationStatusText()));
+        features.put(featureJson("Weather card", hasLocationPermission()
+            ? "Connected · Location permission"
+            : "Pending · Location permission"));
+        features.put(featureJson("Calendar", "Connected · Local calendar"));
+        features.put(featureJson("Persona / Mode", "Connected · Local preference"));
+        features.put(featureJson("Language toggle", "Connected · Hindi/English"));
         features.put(featureJson("Mind / Memory", "Connected · Local memory"));
         features.put(featureJson("Wake Word", wakeWordStatusText()));
         features.put(featureJson("Gemini Cloud TTS", geminiTtsStatusText()));
+        features.put(featureJson("Chat attachments",
+            "Pending · Picker only; Gemini upload बाकी"));
+        features.put(featureJson("AI Girl interface",
+            "Pending · नया screen नहीं है"));
+        features.put(featureJson("Terminal (Termux)",
+            "Pending · नया integration नहीं है"));
         features.put(featureJson("Local AI", localAiStatusText()));
+        features.put(featureJson("Notifications", notificationsPermissionGranted()
+            ? "Connected · Notification access"
+            : "Pending · Notification access"));
         features.put(featureJson("Heartbeat UI", "Connected · WebView Home"));
         features.put(featureJson("Settings", "Connected · Single in-app page"));
         data.put("features", features);
 
         data.put("permissions", new JSONObject()
             .put("microphone", micPermissionGranted() ? "granted" : "denied")
+            .put("camera", cameraPermissionGranted() ? "granted" : "denied")
             .put("location", hasLocationPermission() ? "granted" : "denied")
             .put("notifications", notificationsPermissionGranted()
                 ? "granted" : "denied"));
@@ -881,6 +905,12 @@ public class MainActivity extends ComponentActivity {
     private boolean micPermissionGranted() {
         return ContextCompat.checkSelfPermission(
             this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean cameraPermissionGranted() {
+        return ContextCompat.checkSelfPermission(
+            this, Manifest.permission.CAMERA
         ) == PackageManager.PERMISSION_GRANTED;
     }
 

@@ -1,43 +1,63 @@
 # Devi Gemini
 
-Devi Android app (3.5 base) with a built-in **Gemini model selector** so a wrong/old
-model ID cannot cause a silent `HTTP 404` from the API provider.
+DEVI Heartbeat Android assistant with a **single WebView UI** and a
+**Gemini-only AI engine**.
 
-## What changed (vs. `devi-android-app-main`)
+## Architecture
 
-- `heartbeat/app/src/main/java/com/devi/assistant/DeviApiProviderManager.java`
-  - Added a built-in Gemini catalogue from **1.5 → 3.8** (`GEMINI_MODELS`), visible in
-    **Settings → Model Selection** without any network call.
-  - `models.list` failures with 404 no longer wipe the list; the built-in catalogue is
-    still shown. Live models from the key are merged into the dropdown after Refresh.
-  - A 404 from `generateContent` now automatically retries with another model that
-    works for the key, instead of surfacing a raw 404.
-  - Safe defaults are applied when the model field is empty.
-  - Gemini TTS tries `gemini-3.8-flash-tts`, then the 2.5 TTS models on 404.
-- `heartbeat/app/src/main/java/com/devi/assistant/MainActivity.java`
-  - Model dropdown is populated at startup and when the provider changes.
-  - Save Settings writes a valid default model if the field is empty.
-  - Gemini auto-connect prefers the model you selected and reports which model was used.
-- New app identity: `com.devi.gemini`, label **Devi Gemini**, version `3.5-gemini` (40).
+- **One UI:** `heartbeat/app/src/main/assets/heartbeat/` (Home, Scan, Voice,
+  Mind, Chat and the 3D/neumorphic DEVI design).
+- **One navigation:** the 5-item bottom navigation plus a header gear that opens
+  the in-app Settings page. There is no second sidebar or native settings stack.
+- **One AI engine:** `DeviGeminiClient` (Gemini text, model discovery and TTS).
+  OpenRouter/Groq provider screens and the Termux chat dependency are removed.
+- **Bridge:** `HeartbeatChat` exposes only chat, live voice, Gemini settings and
+  permission methods. API keys never cross into JavaScript.
 
-The original `app/` (Devi 2.7) module is kept as-is for reference.
+## Gemini model handling
+
+- Models are discovered live from
+  `GET https://generativelanguage.googleapis.com/v1beta/models`.
+- `GeminiModelCatalog` separates **text chat**, **TTS/audio**, **image** and
+  **embedding** capabilities using `supportedGenerationMethods` plus a
+  conservative model-ID guard.
+- Audio/image models are rejected before a text request is sent.
+- The saved model is preserved only when it is still compatible; otherwise the
+  app asks you to choose another model. It never silently substitutes one.
+- HTTP 400/401/403/404/429, network timeouts and unsupported modalities get
+  distinct messages. One retry is allowed for 429/5xx/IO failures.
+- Unit tests: `heartbeat/app/src/test/java/com/devi/assistant/GeminiModelCatalogTest.java`.
 
 ## Use
 
-1. Open **Settings → API Providers**, enter the Google AI Studio key and save.
-2. Open **Settings → Model Selection**, choose **Google Gemini**.
-3. Pick a model from the built-in list (e.g. `gemini-2.5-flash`, `gemini-3.8-flash`).
-   Tap **Refresh available models** to add models specific to your key.
-4. **Settings → API Testing → Test Gemini** to verify.
+1. Open the gear → **Gemini AI**.
+2. Enter the Google AI Studio key and tap **सेव करें**.
+3. Tap **Models** to load the text models available to that key, then select one.
+4. Tap **टेस्ट करें** to verify the connection. Chat and Live Voice status are
+   shown separately.
+5. Grant Microphone / Camera / Location from the Permissions section when needed.
 
-If a model is not enabled for a key, the app falls back to a working model instead of
-showing HTTP 404.
+## Security and location
+
+- API keys are encrypted with an Android Keystore AES-GCM key
+  (`DeviSecretStore`). They are never written to logs, HTML or WebView storage.
+- Location is used only when a question needs it, only with foreground
+  permission, and coordinates are rounded (~100 m) before being sent to Gemini.
 
 ## Build
 
-- With GitHub Actions: run **Build Devi Gemini APK** from `.github/workflows/heartbeat-build.yml`.
-- Locally: needs JDK 17 + Android SDK 35. From `heartbeat/`: `./gradlew assembleDebug`.
-  Output: `heartbeat/app/build/outputs/apk/debug/app-debug.apk`.
+- CI: **Build Devi Gemini APK** (`.github/workflows/heartbeat-build.yml`) runs
+  `:app:testDebugUnitTest` and then `:app:assembleDebug`.
+- Locally (JDK 17 + Android SDK 35): from `heartbeat/`,
+  `./gradlew :app:testDebugUnitTest :app:assembleDebug`.
+- APK output: `heartbeat/app/build/outputs/apk/debug/app-debug.apk`.
 
-API keys are stored in the app's private preferences / secret store; they are not
-bundled into this repository.
+## Known pending items
+
+- Real Gemini Live WebSocket audio (current Live Voice = Android STT +
+  Gemini text + Android TTS).
+- Gemini TTS playback in live chat answers (voice preview exists).
+- Chat attachment upload to Gemini (file picker works).
+- Gemini-driven phone actions and streaming chat.
+- Physical-device verification; the build compiles on CI but UI and voice
+  behaviour must be tested on an ARM64 Android device.

@@ -185,29 +185,9 @@ body{
  background:linear-gradient(145deg,#fff,#e5edff);
  box-shadow:5px 5px 12px #9aaaca44;
 }
-.heartbeat-back{
- z-index:0;
- opacity:.48;
- transform:scaleY(1.15);
-}
-.heartbeat-back path{
- stroke:#e7479a;
- stroke-width:3;
- stroke-dasharray:10 9;
- animation:beatline 1.1s linear infinite;
- filter:drop-shadow(0 0 5px #ed68ad);
-}
-.heartbeat:not(.heartbeat-back){
- z-index:0;
-}
 .heart-orb{
  position:relative;
  z-index:2;
-}
-@media(prefers-reduced-motion:reduce){
- .heartbeat-back path{
-   animation:none!important;
- }
 }
 
 
@@ -501,9 +481,6 @@ header{padding-top:calc(13px + env(safe-area-inset-top));}
   stroke-dasharray:9 7;
   animation:deviHeartbeatFlow 1.15s linear infinite;
   filter:drop-shadow(0 0 4px #ff70ad);
-}
-.heartbeat-back{
-  display:none!important;
 }
 .heart-orb{
   z-index:2;
@@ -869,28 +846,6 @@ header{padding-top:calc(13px + env(safe-area-inset-top));}
   border-bottom:1px solid #dce4f0;
 }
 .devi-memory-item p{flex:1;min-width:0;overflow-wrap:anywhere}
-.devi-mode-grid{
-  display:grid;
-  grid-template-columns:repeat(2,minmax(0,1fr));
-  gap:10px;
-}
-.devi-mode-card{
-  display:flex;
-  flex-direction:column;
-  align-items:flex-start;
-  gap:7px;
-  min-width:0;
-  min-height:110px;
-  padding:14px;
-  border:1px solid #d9e2f1;
-  border-radius:16px;
-  background:linear-gradient(145deg,#fff,#e5edff);
-  color:#17213a;
-  text-align:left;
-}
-.devi-mode-card span{font-size:25px}
-.devi-mode-card small{font-size:12px;line-height:1.4}
-.devi-mode-card.selected{outline:2px solid #2678db}
 .devi-chat-page-panel{
   display:block!important;
   width:100%;
