@@ -1,0 +1,11 @@
+.gradle/
+**/build/
+local.properties
+*.apk
+*.iml
+.idea/
+
+*.before_whitespace_fix_*
+
+*backup*
+*before_*

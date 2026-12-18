@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="hi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#dce5ff">
+<title>Heartbeat</title>
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="heartbeat-chat-only">
+<div class="app">
+
+<header>
+ <button class="icon-btn" id="menuBtn">☰</button>
+ <div class="devi-brand-heading">
+<strong id="pageTitle">Devi</strong>
+<div class="live-label" id="deviLiveStatus"><span class="live-dot offline"></span> DEVI OFFLINE</div>
+</div>
+ <button class="icon-btn language-toggle" id="languageToggle" type="button" title="Switch to English" aria-label="Switch language to English">अ/A</button>
+</header>
+
+<aside id="sidebar" class="sidebar">
+ <h2>DEVI AI</h2>
+ <div id="menu"></div>
+</aside>
+
+<main id="content">
+
+<section class="free-card">
+ Ram&#39;s Personal • <span id="clock">Loading...</span>
+ <small>Devi AI Assistant</small>
+</section>
+
+<div class="greeting">
+ <div>
+  <small id="greetingContext">आपके लिए आज का दिन</small>
+  <h2 id="greetingTitle">नमस्ते!</h2>
+ </div>
+ <div class="energy">⚡ <span id="energy">100</span><small>Energy</small></div>
+</div>
+
+<section class="heart-area">
+ <svg class="heartbeat" viewBox="0 0 400 100"
+  preserveAspectRatio="none" aria-label="Devi heartbeat animation">
+  <path d="
+   M0 52 H22 L29 48 L35 52 H43
+   L50 19 L58 84 L66 52 H91
+   L98 48 L104 52 H112
+   L119 19 L127 84 L135 52 H160
+   L167 48 L173 52 H181
+   L188 19 L196 84 L204 52 H229
+   L236 48 L242 52 H250
+   L257 19 L265 84 L273 52 H298
+   L305 48 L311 52 H319
+   L326 19 L334 84 L342 52 H400"/>
+ </svg>
+ <div class="heart-orb">
+  <div class="heart-core">♥</div>
+ </div>
+
+</section>
+
+<section class="devi-home-capsule" id="deviHomeCapsule">
+
+
+ <section class="quick-actions">
+  <button onclick="openPage('Gaane')">♫<br>Gaane</button>
+  <button onclick="openPage('Padhai')">▤<br>Padhai</button>
+  <button onclick="openPage('Journal')">✎<br>Journal</button>
+ </section>
+
+ <section class="info-grid">
+  <div class="info-card" id="weatherCard" role="button" tabindex="0" title="विस्तृत मौसम रिपोर्ट खोलें">
+   ☀ Mausam
+   <h3 id="weather">--</h3>
+   <small id="weatherMeta">लोकेशन मिलने पर मौसम अपने-आप अपडेट होगा</small>
+  </div>
+  <div class="info-card calendar-card" id="calendarCard" role="button" tabindex="0" title="पूरा कैलेंडर खोलें">
+   ▣ Calendar
+   <h3 id="today">--</h3>
+   <small id="day">कैलेंडर खोलने के लिए टैप करें</small>
+  </div>
+  <div class="info-card persona-card">
+   ♥ Mode
+   <h3><select id="personaMode" aria-label="Devi persona mode">
+    <option value="Care">Care</option>
+    <option value="Friend">Friend</option>
+    <option value="Teacher">Teacher</option>
+    <option value="Assistant" selected>Assistant</option>
+   </select></h3>
+   <small id="personaNote">चुना हुआ बातचीत मोड</small>
+  </div>
+ </section>
+</section>
+
+<section class="chat-preview">
+ <div id="messages" class="messages">
+  <div class="assistant-msg">
+   नमस्ते! मैं देवी हूँ। आज मैं आपकी क्या मदद करूँ?
+  </div>
+ </div>
+ <div class="chat-composer" id="deviComposer">
+  <div class="composer-attachments" id="composerAttachments" aria-live="polite"></div>
+
+  <textarea id="chatInput" rows="1" placeholder="देवी से कुछ भी पूछो..." autocomplete="off" aria-label="अपना संदेश लिखें"></textarea>
+
+  <div class="composer-actions">
+   <button id="attachBtn" class="attach-btn" type="button"
+     title="फोटो और फाइल जोड़ें" aria-label="Attach files" aria-expanded="false">＋</button>
+
+   <button id="composerMicBtn" class="composer-mic" type="button"
+     title="बोलकर लिखें" aria-label="Microphone" aria-pressed="false">
+     <span class="mic-wave mic-wave-left" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+     <svg class="mic-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="9" y="2.5" width="6" height="12" rx="3"></rect>
+      <path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3.5M8.5 21.5h7"></path>
+     </svg>
+     <span class="mic-wave mic-wave-right" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+   </button>
+
+   <span class="composer-spacer"></span>
+
+   <button id="sendBtn" class="send-btn live-mode" type="button"
+     aria-label="Live" title="Live Voice">
+     <svg class="live-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M4 10v4M8 6v12M12 3v18M16 7v10M20 10v4"></path>
+     </svg>
+     <svg class="send-icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M12 19V5M6 11l6-6 6 6"></path>
+     </svg>
+   </button>
+  </div>
+
+  <div id="attachMenu" class="attach-menu" hidden>
+   <button type="button" data-attach-action="camera">📷 कैमरा</button>
+   <button type="button" data-attach-action="gallery">🖼️ फोटो / गैलरी</button>
+   <button type="button" data-attach-action="file">📎 फाइल चुनें</button>
+  </div>
+
+  <input id="cameraFileInput" type="file" accept="image/*" capture="environment" hidden>
+  <input id="galleryFileInput" type="file" accept="image/*" multiple hidden>
+  <input id="generalFileInput" type="file"
+    accept="image/*,.pdf,.txt,.md,.doc,.docx,.xls,.xlsx,.csv,.ppt,.pptx,.json"
+    multiple hidden>
+ </div>
+</section>
+
+</main>
+
+<nav class="bottom-nav" aria-label="मुख्य नेविगेशन">
+ <button data-page="Home">⌂<small>Home</small></button>
+ <button data-page="Scan">▣<small>Scan</small></button>
+ <button data-page="Voice" aria-label="Voice">🎙<small>Voice</small></button>
+ <button data-page="Mind">✿<small>Mind</small></button>
+ <button data-page="Chat">▤<small>Chat</small></button>
+</nav>
+
+</div>
+<script src="js/language.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/navigation.js"></script>
+<script src="js/app.js"></script>
+<script src="js/live-system.js"></script>
+<script src="js/attachments.js"></script>
+<script src="js/mobile-pages.js"></script>
+</body>
+</html>

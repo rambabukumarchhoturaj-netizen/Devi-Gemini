@@ -1,0 +1,1980 @@
+*{box-sizing:border-box}
+body{
+ margin:0;
+ font-family:Arial,sans-serif;
+ font-weight:700;color:#111827;
+ background:linear-gradient(145deg,#edf2ff,#d2ddfa);
+}
+.app{max-width:520px;margin:auto;min-height:100vh;padding-bottom:95px}
+header{
+ position:sticky;top:0;z-index:5;
+ display:flex;align-items:center;justify-content:space-between;
+ padding:13px 18px;background:#e3eaff;
+ box-shadow:0 5px 15px #8497c555;
+}
+header strong{font-size:22px}
+button{font:inherit;color:#17213a;cursor:pointer}
+.icon-btn{
+ border:0;border-radius:50%;width:46px;height:46px;
+ background:linear-gradient(145deg,#fff,#d5e0fa);
+ box-shadow:5px 5px 12px #9aaaca66,-5px -5px 12px white;
+}
+main{padding:12px 16px}
+.free-card{
+ padding:13px 15px;border-radius:17px;
+ background:#c9dcfa;box-shadow:inset 2px 2px 5px #ffffff88;
+ font-size:13px;
+}
+.free-card small{display:block;margin-top:4px;color:#405578}
+.greeting{
+ display:flex;justify-content:space-between;align-items:center;
+ padding:16px 5px;
+}
+.greeting h2{font-size:27px;margin:5px 0}
+.greeting small{color:#465a80}
+.energy{
+ border-radius:18px;padding:12px;background:#fff;
+ box-shadow:5px 5px 12px #a0afd355;
+ text-align:center;
+}
+.energy small{display:block;font-size:11px}
+.heart-area{
+ height:285px;position:relative;display:grid;
+ place-items:center;overflow:hidden;
+}
+.heartbeat{
+ position:absolute;width:125%;height:115px;
+ left:-12%;top:90px;overflow:visible;
+}
+.heartbeat path{
+ fill:none;stroke:#f18ab0;stroke-width:2.3;
+ stroke-linecap:round;stroke-linejoin:round;
+ stroke-dasharray:35 365;
+ animation:beatline 2.3s linear infinite;
+ filter:drop-shadow(0 0 5px #ff78a8);
+}
+@keyframes beatline{
+ to{stroke-dashoffset:-400}
+}
+.heart-orb{
+ width:128px;height:128px;border-radius:50%;
+ display:grid;place-items:center;
+ background:radial-gradient(circle,#ffb0ca 0%,#ff7fa9 48%,#ed4c89 68%,transparent 72%);
+ animation:pulse 1.25s infinite;
+ box-shadow:0 0 35px #ff82ae;
+ z-index:1;
+}
+.heart-core{
+ width:88px;height:88px;border-radius:50%;
+ display:grid;place-items:center;
+ background:radial-gradient(circle,#32122e,#090d24);
+ color:#ff80b1;font-size:47px;
+ text-shadow:0 0 15px #ff3e92;
+}
+@keyframes pulse{
+ 0%,100%{transform:scale(.96);filter:brightness(.95)}
+ 50%{transform:scale(1.09);filter:brightness(1.25)}
+}
+.live-label{
+ position:absolute;bottom:12px;
+ font-size:11px;letter-spacing:2px;color:#314a83;
+}
+.live-dot{
+ display:inline-block;width:8px;height:8px;
+ background:#17c77a;border-radius:50%;
+ box-shadow:0 0 8px #17c77a;
+}
+.quick-actions{
+ display:grid;grid-template-columns:repeat(3,1fr);gap:10px;
+ margin:10px 0 14px;
+}
+.quick-actions button{
+ border:0;border-radius:18px;padding:15px 5px;
+ background:linear-gradient(145deg,#fff,#e0e9ff);
+ box-shadow:6px 6px 12px #a1afd455,-5px -5px 12px white;
+ font-weight:bold;line-height:1.8;
+}
+.info-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.info-card{
+ min-width:0;border-radius:19px;padding:13px 9px;
+ background:linear-gradient(145deg,#fff,#e0e9ff);
+ box-shadow:6px 6px 13px #9baac555,-4px -4px 10px white;
+ font-size:12px;
+}
+.info-card h3{font-size:17px;margin:12px 0 6px}
+.info-card small{font-size:10px;color:#586782}
+.chat-preview{
+ margin-top:15px;padding:10px;
+ border-radius:24px;background:#e4ebfc;
+ box-shadow:inset 4px 4px 9px #a4b2ce55,inset -4px -4px 9px white;
+}
+.messages{max-height:180px;overflow-y:auto}
+.assistant-msg,.user-msg{
+ width:fit-content;max-width:90%;padding:12px;
+ border-radius:16px;margin:5px 0;
+ background:#fff;box-shadow:3px 3px 8px #a0afd344;
+ font-size:13px;line-height:1.5;
+}
+.user-msg{margin-left:auto;background:#c6dcff}
+.chat-composer{
+ display:flex;align-items:center;gap:7px;
+ padding:5px;border-radius:30px;background:#f7f9ff;
+ box-shadow:inset 3px 3px 7px #a7b4cc55;
+}
+.chat-composer input{
+ flex:1;min-width:0;border:0;outline:0;
+ background:transparent;padding:12px;font-size:14px;
+}
+.chat-composer button{
+ border:0;background:transparent;font-size:21px;
+ padding:8px;
+}
+.chat-composer .send-btn{
+ border-radius:50%;background:#2678db;color:white;
+ width:42px;height:42px;
+}
+.bottom-nav{
+ position:fixed;z-index:6;bottom:0;left:50%;
+ transform:translateX(-50%);width:100%;max-width:520px;
+ display:flex;justify-content:space-around;align-items:center;
+ padding:9px 3px;background:#e8efff;
+ box-shadow:0 -5px 16px #8295b455;
+}
+.bottom-nav button{
+ flex:1;border:0;background:transparent;
+ font-size:21px;font-weight:bold;
+}
+.bottom-nav small{display:block;font-size:10px;margin-top:4px}
+
+.sidebar{
+ position:fixed;z-index:10;top:0;bottom:0;left:-290px;
+ width:270px;overflow:auto;padding:20px;
+ background:#e5edff;box-shadow:10px 0 25px #33446644;
+ transition:.25s;
+}
+.sidebar.open{left:0}
+.sidebar h2{color:#173b82}
+.menu-item{
+ display:block;width:100%;text-align:left;
+ padding:14px;margin-bottom:10px;border:0;border-radius:15px;
+ background:linear-gradient(145deg,#fff,#e0e9ff);
+ box-shadow:4px 4px 9px #9aaaca55;
+}
+.setting-card{
+ margin:0;text-align:left;width:100%;min-height:75px;
+ border:1px solid white;border-radius:18px;padding:17px;
+ background:linear-gradient(145deg,#fff,#e5edff);
+ box-shadow:7px 7px 15px #91a4c755,-5px -5px 12px white;
+}
+.back{margin-bottom:14px}
+.description{font-size:13px;line-height:1.6}
+
+/* DEVI NAVIGATION REPAIR */
+.sidebar-overlay{
+ position:fixed;
+ inset:0;
+ z-index:9;
+ background:rgba(10,18,40,.42);
+ opacity:0;
+ visibility:hidden;
+ transition:.25s;
+}
+.sidebar-overlay.visible{
+ opacity:1;
+ visibility:visible;
+}
+.sidebar{
+ z-index:10;
+ overscroll-behavior:contain;
+}
+.page-navigation{
+ display:flex;
+ gap:12px;
+ position:sticky;
+ top:0;
+ z-index:4;
+ padding:8px 0 14px;
+ background:#edf2ff;
+}
+.page-nav-btn{
+ flex:1;
+ min-height:44px;
+ border:0;
+ border-radius:14px;
+ background:linear-gradient(145deg,#fff,#dce7ff);
+ box-shadow:4px 4px 9px #9aaaca55;
+ font-weight:bold;
+}
+#content{
+ min-height:60vh;
+ padding-bottom:18px;
+}
+.bottom-nav{
+ z-index:8;
+}
+.sidebar.open{
+ left:0;
+}
+body{
+ overflow-x:hidden;
+}
+.card{
+ margin-bottom:14px;
+ padding:17px;
+ border-radius:18px;
+ background:linear-gradient(145deg,#fff,#e5edff);
+ box-shadow:5px 5px 12px #9aaaca44;
+}
+.heartbeat-back{
+ z-index:0;
+ opacity:.48;
+ transform:scaleY(1.15);
+}
+.heartbeat-back path{
+ stroke:#e7479a;
+ stroke-width:3;
+ stroke-dasharray:10 9;
+ animation:beatline 1.1s linear infinite;
+ filter:drop-shadow(0 0 5px #ed68ad);
+}
+.heartbeat:not(.heartbeat-back){
+ z-index:0;
+}
+.heart-orb{
+ position:relative;
+ z-index:2;
+}
+@media(prefers-reduced-motion:reduce){
+ .heartbeat-back path{
+   animation:none!important;
+ }
+}
+
+
+
+.chat-composer .composer-mic{
+ width:36px;
+ height:36px;
+ min-width:36px;
+ flex:0 0 36px;
+ border:0;
+ border-radius:50%;
+ background:transparent;
+ color:inherit;
+ font-size:18px;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ cursor:pointer;
+ touch-action:manipulation;
+}
+.chat-composer .composer-mic.live-active{
+ background:rgba(40,121,220,.18);
+}
+.chat-composer .send-btn{
+ min-width:46px;
+ min-height:46px;
+ flex:0 0 46px;
+ border:0;
+ border-radius:50%;
+ cursor:pointer;
+ touch-action:manipulation;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+}
+.chat-composer .send-btn.live-mode{
+ background:#226bd8;
+ color:white;
+}
+.chat-composer .send-btn.send-mode{
+ background:#173b82;
+ color:white;
+}
+.voice-waveform{
+ display:none;
+ align-items:center;
+ justify-content:center;
+ gap:2px;
+ height:24px;
+ min-width:25px;
+ flex:0 0 25px;
+ overflow:hidden;
+}
+.voice-waveform.visible{display:flex}
+.voice-waveform i{
+ display:block;
+ width:3px;
+ height:6px;
+ border-radius:4px;
+ background:#398cff;
+ animation:deviWave .55s ease-in-out infinite alternate;
+}
+.voice-waveform i:nth-child(2n){animation-delay:.15s}
+.voice-waveform i:nth-child(3n){animation-delay:.3s}
+@keyframes deviWave{
+ from{height:5px}
+ to{height:22px}
+}
+@media(prefers-reduced-motion:reduce){
+ .edge-light::before,.voice-waveform i{animation:none!important}
+}
+
+/* Recording controls */
+.chat-composer [hidden]{display:none!important}
+.chat-composer .record-control{
+ width:40px;
+ height:40px;
+ min-width:40px;
+ flex:0 0 40px;
+ border:0;
+ border-radius:50%;
+ background:#414b60;
+ color:white;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ font-size:22px;
+ cursor:pointer;
+}
+.chat-composer .voice-waveform{
+ flex:1 1 auto;
+ min-width:30px;
+ height:32px;
+ gap:3px;
+ align-items:center;
+ justify-content:center;
+ overflow:hidden;
+}
+.chat-composer .voice-waveform[hidden]{display:none!important}
+.chat-composer .voice-waveform i{
+ width:4px;
+ min-width:2px;
+ background:#398cff;
+ border-radius:5px;
+}
+.chat-composer .voice-waveform.stopped i{
+ animation:none;
+ height:9px;
+}
+.chat-composer #recordedAudio{
+ flex:1 1 100px;
+ min-width:0;
+ max-width:150px;
+ height:38px;
+}
+
+
+/* Recording waveform must become visible when active */
+.chat-composer .voice-waveform{
+ display:flex;
+}
+.chat-composer .voice-waveform[hidden]{
+ display:none!important;
+}
+
+
+/* MOBILE VIEWPORT + SAFE-AREA FIT */
+html{min-height:100%;width:100%;overflow-x:hidden;-webkit-text-size-adjust:100%;}
+body{min-height:100vh;min-height:100dvh;width:100%;padding:0;margin:0;overflow-x:hidden;}
+.app{width:100%;max-width:520px;min-height:100vh;min-height:100dvh;padding-bottom:calc(82px + env(safe-area-inset-bottom));}
+header{padding-top:calc(13px + env(safe-area-inset-top));}
+.bottom-nav{padding-bottom:calc(9px + env(safe-area-inset-bottom));}
+#content{width:100%;min-width:0;}
+.chat-preview,.chat-composer,.messages{min-width:0;max-width:100%;}
+.chat-composer{overflow:hidden;}
+.chat-composer #chatInput{width:100%;}
+.chat-composer #recordedAudio{width:min(42vw,150px);}
+@media(max-width:360px){
+ main{padding-left:10px;padding-right:10px;}
+ .chat-preview{padding:7px;}
+ .chat-composer{gap:3px;}
+ .chat-composer .send-btn{width:42px;height:42px;min-width:42px;min-height:42px;flex-basis:42px;}
+ .chat-composer .record-control{width:36px;height:36px;min-width:36px;flex-basis:36px;}
+}
+
+/* CHATGPT-LIKE DEVI COMPOSER */
+.chat-composer [hidden]{display:none!important}
+.chat-composer .composer-mic{
+ width:40px;height:40px;min-width:40px;flex:0 0 40px;
+ border:0;border-radius:50%;background:transparent;
+ display:flex;align-items:center;justify-content:center;
+ font-size:19px;touch-action:manipulation;
+}
+.chat-composer .send-btn{
+ width:44px;height:44px;min-width:44px;min-height:44px;
+ flex:0 0 44px;border:0;border-radius:50%;
+ display:flex;align-items:center;justify-content:center;
+ font-size:22px;touch-action:manipulation;
+}
+.chat-composer .send-btn.live-mode{background:#171717;color:white}
+.chat-composer .send-btn.send-mode{background:#2678db;color:white}
+.chat-composer .composer-mic.dictating{
+ background:#dceaff;color:#1768c7;
+}
+
+/* DEVI COMPACT CHATGPT-STYLE MIC + LIVE ICONS */
+.chat-composer{
+  gap:4px;
+  padding:4px 6px;
+}
+.chat-composer .composer-mic{
+  position:relative;
+  width:46px;
+  height:42px;
+  min-width:46px;
+  flex:0 0 46px;
+  padding:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  border:0;
+  border-radius:50%;
+  background:transparent;
+  color:#253653;
+  overflow:visible;
+}
+.chat-composer .composer-mic .mic-icon{
+  width:21px;
+  height:21px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.9;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  position:relative;
+  z-index:2;
+}
+.chat-composer .composer-mic.dictating{
+  color:#1768c7;
+  background:#e7f1ff;
+}
+.chat-composer .mic-wave{
+  position:absolute;
+  top:50%;
+  transform:translateY(-50%);
+  height:25px;
+  width:10px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:2px;
+  opacity:0;
+  pointer-events:none;
+}
+.chat-composer .mic-wave-left{right:calc(100% - 9px)}
+.chat-composer .mic-wave-right{left:calc(100% - 9px)}
+.chat-composer .mic-wave i{
+  display:block;
+  width:2px;
+  height:4px;
+  border-radius:4px;
+  background:#3288ed;
+  animation:deviMicWave .48s ease-in-out infinite alternate;
+  animation-play-state:paused;
+}
+.chat-composer .mic-wave i:nth-child(2){animation-delay:.12s}
+.chat-composer .mic-wave i:nth-child(3){animation-delay:.24s}
+.chat-composer .mic-wave i:nth-child(4){animation-delay:.08s}
+.chat-composer .composer-mic.dictating .mic-wave{
+  opacity:1;
+}
+.chat-composer .composer-mic.dictating .mic-wave i{
+  animation-play-state:running;
+}
+@keyframes deviMicWave{
+  0%{height:4px}
+  100%{height:22px}
+}
+.chat-composer .send-btn{
+  width:40px;
+  height:40px;
+  min-width:40px;
+  min-height:40px;
+  flex:0 0 40px;
+  padding:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+}
+.chat-composer .send-btn svg{
+  width:20px;
+  height:20px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.chat-composer .send-btn .send-icon{display:none}
+.chat-composer .send-btn.send-mode .send-icon{display:block}
+.chat-composer .send-btn.send-mode .live-icon{display:none}
+.chat-composer #chatInput{
+  padding:10px 6px;
+  font-size:14px;
+}
+@media(prefers-reduced-motion:reduce){
+  .chat-composer .mic-wave i{animation:none!important}
+}
+
+/* DEVI FOUR-PULSE PHONE-STYLE HEARTBEAT */
+.heart-area{
+  position:relative;
+  overflow:hidden;
+}
+.heartbeat{
+  position:absolute;
+  z-index:1;
+  width:112%;
+  height:125px;
+  left:-6%;
+  top:80px;
+  overflow:visible;
+  opacity:.95;
+}
+.heartbeat path{
+  fill:none;
+  stroke:#f05b9a;
+  stroke-width:2.6;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+  stroke-dasharray:9 7;
+  animation:deviHeartbeatFlow 1.15s linear infinite;
+  filter:drop-shadow(0 0 4px #ff70ad);
+}
+.heartbeat-back{
+  display:none!important;
+}
+.heart-orb{
+  z-index:2;
+}
+.live-label{
+  z-index:3;
+}
+@keyframes deviHeartbeatFlow{
+  to{stroke-dashoffset:-64}
+}
+@media(prefers-reduced-motion:reduce){
+  .heartbeat path{
+    animation:none!important;
+    stroke-dasharray:none;
+  }
+}
+
+
+/* Devi UI refresh: multiline composer, calendar and persona selector */
+.free-card{
+ font-weight:700;
+}
+.free-card small{font-weight:400}
+
+.chat-composer{
+ align-items:flex-end;
+ border-radius:22px;
+}
+
+.chat-composer #chatInput::placeholder{
+ color:#77839a;
+}
+.chat-composer #chatInput:focus{
+ outline:none;
+}
+
+.calendar-card{cursor:pointer;touch-action:manipulation}
+.calendar-card:focus{outline:2px solid #397bd7;outline-offset:2px}
+.persona-card select{
+ max-width:100%;
+ width:100%;
+ border:0;
+ border-radius:9px;
+ padding:5px 3px;
+ background:#edf3ff;
+ color:#24385b;
+ font-size:15px;
+ font-weight:700;
+}
+.live-dot.offline{
+ background:#8993a5!important;
+ box-shadow:0 0 5px #8993a5!important;
+}
+
+.devi-calendar-modal[hidden]{display:none!important}
+.devi-calendar-modal{
+ position:fixed;
+ z-index:30;
+ inset:0;
+ display:flex;
+ align-items:center;
+ justify-content:center;
+ padding:18px;
+ background:rgba(17,27,48,.58);
+}
+.devi-calendar-panel{
+ width:min(100%,430px);
+ padding:18px;
+ border-radius:22px;
+ background:#edf3ff;
+ color:#1d2e4b;
+ box-shadow:0 18px 55px #0005;
+}
+.calendar-top,.calendar-nav{
+ display:flex;
+ align-items:center;
+ justify-content:space-between;
+ gap:7px;
+}
+.calendar-top{margin-bottom:18px;font-size:18px}
+.calendar-top button,.calendar-nav button{
+ border:0;
+ border-radius:10px;
+ min-width:34px;
+ min-height:36px;
+ padding:5px 9px;
+ background:#dce7fb;
+ color:#1e3c6b;
+ font-size:17px;
+}
+.calendar-nav{margin-bottom:15px}
+.calendar-nav strong{flex:1;text-align:center;font-size:15px}
+.calendar-grid{
+ display:grid;
+ grid-template-columns:repeat(7,minmax(0,1fr));
+ gap:5px;
+ text-align:center;
+}
+.calendar-weekday,.calendar-day,.calendar-empty{
+ min-height:39px;
+ display:grid;
+ place-items:center;
+ border-radius:10px;
+}
+.calendar-weekday{
+ min-height:30px;
+ color:#64738d;
+ font-size:11px;
+ font-weight:700;
+}
+.calendar-day{background:#fff;font-size:13px}
+.calendar-day.calendar-today{
+ background:#2678db;
+ color:white;
+ font-weight:700;
+ box-shadow:0 2px 8px #2678db55;
+}
+
+
+
+/* DEVI FINAL COMPACT AUTO-GROW TEXTAREA */
+.chat-composer textarea#chatInput {
+  box-sizing: border-box;
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  height: 48px;
+  min-height: 48px;
+  max-height: 280px;
+  padding: 12px 8px;
+  margin: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow-y: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+}
+.chat-composer textarea#chatInput::placeholder {
+  color: #77839a;
+}
+
+
+/* DEVI TWO-ROW CHATGPT STYLE COMPOSER */
+.chat-composer#deviComposer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  width: 100%;
+  padding: 8px;
+  border-radius: 20px;
+  overflow: visible;
+  box-sizing: border-box;
+}
+.chat-composer#deviComposer textarea#chatInput {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 48px;
+  max-height: 280px;
+  height: 48px;
+  flex: 0 1 auto;
+  box-sizing: border-box;
+  padding: 10px 8px;
+  margin: 0;
+  border: 0;
+  outline: 0;
+  resize: none;
+  overflow-y: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  font-size: 15px;
+  line-height: 1.5;
+  background: transparent;
+}
+.composer-actions {
+  display: flex;
+  flex: 0 0 44px;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  gap: 8px;
+}
+.composer-actions button {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.composer-actions .attach-btn {
+  background: #e6edf8;
+  color: #243653;
+  font-size: 27px;
+}
+.composer-actions .composer-mic {
+  position: relative;
+  background: transparent;
+  color: #253653;
+}
+.composer-actions .composer-spacer {
+  flex: 1 1 auto;
+}
+.composer-actions .send-btn {
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  min-height: 42px;
+}
+.composer-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.composer-attachments:empty {
+  display: none;
+}
+.attachment-chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 9px;
+  border-radius: 12px;
+  background: #e5edf9;
+  color: #263b5b;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.attachment-chip button {
+  border: 0;
+  background: transparent;
+  color: #8b2636;
+  font-size: 17px;
+  padding: 0 2px;
+}
+.attach-menu {
+  position: absolute;
+  z-index: 25;
+  left: 8px;
+  bottom: 60px;
+  width: min(230px, calc(100% - 16px));
+  padding: 7px;
+  border: 1px solid #d5deec;
+  border-radius: 15px;
+  background: #fff;
+  box-shadow: 0 8px 28px #1c315033;
+}
+.attach-menu[hidden] {
+  display: none !important;
+}
+.attach-menu button {
+  display: block;
+  width: 100%;
+  padding: 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: #263653;
+  text-align: left;
+  font-size: 14px;
+}
+.attach-menu button:active {
+  background: #eaf1fc;
+}
+@media(max-width:360px) {
+  .chat-composer#deviComposer { padding: 6px; }
+  .composer-actions { gap: 5px; }
+}
+
+
+/* DEVI MOBILE PAGE LAYOUT */
+.bottom-nav{
+  display:flex;
+  gap:2px;
+  padding-left:4px;
+  padding-right:4px;
+}
+.bottom-nav button{
+  min-width:0;
+  min-height:54px;
+  padding:5px 1px;
+  font-size:19px;
+  line-height:1.15;
+  touch-action:manipulation;
+}
+.bottom-nav small{
+  font-size:10px;
+  white-space:nowrap;
+}
+.devi-mobile-page{width:100%;min-width:0;padding-bottom:12px}
+.devi-mobile-card{display:block;min-width:0}
+.devi-mobile-card h2{margin-top:0}
+.devi-feature-card{
+  width:100%;
+  min-width:0;
+  margin:12px 0;
+  padding:16px;
+  border-radius:18px;
+  background:linear-gradient(145deg,#fff,#e5edff);
+  box-shadow:5px 5px 14px #91a4c733,-4px -4px 12px #fff;
+}
+.devi-feature-card textarea{
+  display:block;
+  width:100%;
+  min-height:100px;
+  margin:10px 0;
+  padding:12px;
+  border:1px solid #cbd6e8;
+  border-radius:12px;
+  background:#fff;
+  color:#17213a;
+  font:inherit;
+  resize:vertical;
+}
+.devi-feature-symbol{font-size:48px;text-align:center;margin:8px}
+.devi-voice-card{text-align:center}
+.devi-primary-action,.devi-secondary-action{
+  min-height:42px;
+  padding:10px 14px;
+  margin:4px 3px 4px 0;
+  border:0;
+  border-radius:12px;
+  font:inherit;
+  font-size:14px;
+  cursor:pointer;
+}
+.devi-primary-action{background:#2678db;color:white}
+.devi-secondary-action{background:#e6edf8;color:#243653}
+.devi-action-row{display:flex;flex-wrap:wrap;gap:5px}
+.devi-scan-video,.devi-scan-result{
+  display:block;
+  width:100%;
+  max-height:55vh;
+  min-height:180px;
+  object-fit:contain;
+  border-radius:14px;
+  background:#101827;
+}
+.devi-scan-canvas{display:none}
+.devi-small-note{font-size:12px;color:#53627b;line-height:1.5}
+.devi-memory-item{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  padding:10px 0;
+  border-bottom:1px solid #dce4f0;
+}
+.devi-memory-item p{flex:1;min-width:0;overflow-wrap:anywhere}
+.devi-mode-grid{
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:10px;
+}
+.devi-mode-card{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:7px;
+  min-width:0;
+  min-height:110px;
+  padding:14px;
+  border:1px solid #d9e2f1;
+  border-radius:16px;
+  background:linear-gradient(145deg,#fff,#e5edff);
+  color:#17213a;
+  text-align:left;
+}
+.devi-mode-card span{font-size:25px}
+.devi-mode-card small{font-size:12px;line-height:1.4}
+.devi-mode-card.selected{outline:2px solid #2678db}
+.devi-chat-page-panel{
+  display:block!important;
+  width:100%;
+  max-width:100%;
+  margin:0;
+}
+.devi-chat-page-panel .messages{max-height:48vh;overflow-y:auto}
+@media(max-width:360px){
+  .bottom-nav small{font-size:9px}
+  .devi-feature-card{padding:12px}
+}
+
+
+/* DEVI FULL SCREEN CLEAN CHAT */
+body:has(.devi-chat-screen) header{
+  display:none!important;
+}
+body:has(.devi-chat-screen) #content{
+  padding:0!important;
+  margin:0!important;
+}
+.devi-chat-screen{
+  display:flex;
+  flex-direction:column;
+  width:100%;
+  height:calc(100dvh - 82px - env(safe-area-inset-bottom));
+  min-height:0;
+  padding:0 8px 8px;
+  box-sizing:border-box;
+  overflow:hidden;
+}
+.devi-chat-topbar{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex:0 0 48px;
+  width:100%;
+  padding:2px 4px;
+  box-sizing:border-box;
+}
+.devi-chat-topbar button{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:38px;
+  height:38px;
+  min-width:38px;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:transparent;
+  color:inherit;
+  box-shadow:none;
+  cursor:pointer;
+  touch-action:manipulation;
+}
+.devi-chat-topbar button svg{
+  width:22px;
+  height:22px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.devi-chat-page-body{
+  display:flex;
+  flex:1 1 auto;
+  flex-direction:column;
+  min-height:0;
+  width:100%;
+}
+.devi-chat-page-panel{
+  display:flex!important;
+  flex:1 1 auto;
+  flex-direction:column;
+  width:100%;
+  max-width:100%;
+  min-height:0;
+  margin:0!important;
+  padding:0!important;
+  border-radius:0!important;
+  background:transparent!important;
+  box-shadow:none!important;
+  overflow:hidden;
+}
+.devi-chat-page-panel .messages{
+  flex:1 1 auto;
+  min-height:0;
+  max-height:none!important;
+  overflow-y:auto;
+  padding:8px 4px 12px;
+  overscroll-behavior:contain;
+}
+.devi-chat-page-panel #deviComposer{
+  flex:0 0 auto;
+  width:100%;
+  margin:0 0 4px;
+}
+@media(max-width:520px){
+  .devi-chat-screen{
+    padding-left:6px;
+    padding-right:6px;
+  }
+}
+
+
+/* DEVI FULL SCREEN CAMERA SCAN */
+body:has(.devi-scan-screen) header{
+  display:none!important;
+}
+body:has(.devi-scan-screen) #content{
+  padding:0!important;
+  margin:0!important;
+}
+.devi-scan-screen{
+  display:flex;
+  flex-direction:column;
+  width:100%;
+  height:calc(100dvh - 82px - env(safe-area-inset-bottom));
+  min-height:0;
+  padding:0;
+  margin:0;
+  overflow:hidden;
+  box-sizing:border-box;
+  background:#050a13;
+  color:#fff;
+}
+.devi-scan-topbar{
+  position:relative;
+  z-index:5;
+  display:flex;
+  flex:0 0 48px;
+  align-items:center;
+  justify-content:space-between;
+  padding:2px 8px;
+  background:#050a13;
+}
+.devi-scan-topbar button{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:38px;
+  height:38px;
+  min-width:38px;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:#ffffff18;
+  color:#fff;
+  box-shadow:none;
+  touch-action:manipulation;
+}
+.devi-scan-topbar svg{
+  width:21px;
+  height:21px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.devi-scan-stage{
+  position:relative;
+  flex:1 1 auto;
+  width:100%;
+  min-height:0;
+  overflow:hidden;
+  background:#050a13;
+}
+.devi-scan-video{
+  position:absolute;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  max-height:none!important;
+  min-height:0!important;
+  object-fit:cover;
+  border-radius:0!important;
+  background:#050a13;
+}
+.devi-scan-overlay{
+  position:absolute;
+  inset:0;
+  z-index:2;
+  overflow:hidden;
+  pointer-events:none;
+}
+.devi-scan-overlay::after{
+  content:"";
+  position:absolute;
+  left:0;
+  right:0;
+  top:-3px;
+  height:3px;
+  opacity:0;
+  background:#50eaff;
+  box-shadow:0 0 10px 3px #20dfff,0 0 30px 8px #20dfff88;
+}
+.devi-scan-stage.is-scanning .devi-scan-overlay::after{
+  opacity:1;
+  animation:deviCameraSweep 2.4s linear infinite;
+}
+@keyframes deviCameraSweep{
+  from{top:0}
+  to{top:100%}
+}
+.devi-scan-start-wrap{
+  position:absolute;
+  z-index:4;
+  inset:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  pointer-events:none;
+}
+.devi-scan-start{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  min-height:46px;
+  padding:10px 16px;
+  border:1px solid #ffffff66;
+  border-radius:28px;
+  background:#101c2ddd;
+  color:#fff;
+  font:inherit;
+  box-shadow:0 4px 22px #0008;
+  pointer-events:auto;
+}
+.devi-scan-start svg{
+  width:22px;
+  height:22px;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.8;
+}
+.devi-scan-stage.camera-active .devi-scan-start-wrap{
+  display:none;
+}
+.devi-scan-status{
+  position:absolute;
+  z-index:4;
+  left:12px;
+  right:12px;
+  bottom:88px;
+  margin:0;
+  padding:7px 10px;
+  border-radius:10px;
+  background:#07111dcc;
+  color:#fff;
+  font-size:12px;
+  text-align:center;
+  pointer-events:none;
+}
+.devi-scan-action-dock{
+  position:absolute;
+  z-index:5;
+  left:0;
+  right:0;
+  bottom:12px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:22px;
+  min-height:58px;
+  padding:0 12px;
+}
+.devi-scan-run{
+  min-height:38px;
+  padding:8px 14px;
+  border:1px solid #ffffff66;
+  border-radius:22px;
+  background:#101c2ddd;
+  color:#fff;
+  font:inherit;
+  font-size:13px;
+}
+.devi-scan-capture{
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:54px;
+  height:54px;
+  padding:0;
+  border:2px solid #fff;
+  border-radius:50%;
+  background:#ffffff30;
+}
+.devi-scan-capture span{
+  width:38px;
+  height:38px;
+  border-radius:50%;
+  background:#fff;
+}
+.devi-scan-retake{
+  min-height:36px;
+  padding:7px 12px;
+  border:1px solid #ffffff66;
+  border-radius:20px;
+  background:#101c2ddd;
+  color:#fff;
+  font:inherit;
+  font-size:12px;
+}
+.devi-scan-result{
+  position:absolute;
+  z-index:3;
+  inset:0;
+  display:block;
+  width:100%;
+  height:100%;
+  max-height:none!important;
+  min-height:0!important;
+  object-fit:contain;
+  border-radius:0!important;
+  background:#050a13;
+}
+.devi-scan-result[hidden],
+.devi-scan-retake[hidden],
+.devi-scan-start[hidden]{
+  display:none!important;
+}
+.devi-scan-canvas{display:none!important}
+@media(max-width:520px){
+  .devi-scan-screen{height:calc(100dvh - 82px - env(safe-area-inset-bottom))}
+  .devi-scan-action-dock{gap:16px}
+}
+
+
+
+/* DEVI LIVE CAMERA UI */
+body:has(.devi-live-camera-screen) header{
+  display:none!important;
+}
+body:has(.devi-live-camera-screen) #content{
+  padding:0!important;
+  margin:0!important;
+}
+.devi-scan-live-entry{
+  flex:0 0 48px;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:9px;
+  width:calc(100% - 24px);
+  min-height:42px;
+  margin:3px 12px 5px;
+  border:1px solid #45dfff88;
+  border-radius:14px;
+  background:linear-gradient(110deg,#123b59,#075b70);
+  color:#fff;
+  font:inherit;
+  font-size:14px;
+  font-weight:600;
+}
+.devi-scan-live-entry span{
+  font-size:19px;
+}
+.devi-live-camera-screen{
+  display:flex;
+  flex-direction:column;
+  width:100%;
+  height:calc(100dvh - 82px - env(safe-area-inset-bottom));
+  min-height:0;
+  padding:0;
+  margin:0;
+  overflow:hidden;
+  box-sizing:border-box;
+  background:#050a13;
+  color:#fff;
+}
+.devi-live-topbar strong{
+  font-size:15px;
+  font-weight:600;
+}
+.devi-live-stage{
+  flex:1 1 52%;
+  min-height:150px;
+}
+.devi-live-stage .devi-scan-start{
+  position:absolute;
+  z-index:5;
+  top:50%;
+  left:50%;
+  transform:translate(-50%,-50%);
+  white-space:nowrap;
+}
+.devi-live-stage.camera-active .devi-scan-start{
+  display:none!important;
+}
+.devi-live-stage .devi-scan-status{
+  bottom:10px;
+}
+.devi-live-conversation{
+  flex:0 0 auto;
+  padding:12px;
+  background:#0a1422;
+  border-top:1px solid #ffffff20;
+}
+.devi-live-label{
+  margin-bottom:8px;
+  font-size:14px;
+  font-weight:700;
+}
+.devi-live-placeholder{
+  display:flex;
+  align-items:flex-start;
+  gap:8px;
+  min-height:48px;
+  padding:10px;
+  border:1px solid #ffffff1c;
+  border-radius:12px;
+  background:#ffffff0a;
+  color:#cbd8e8;
+  font-size:12px;
+  line-height:1.5;
+}
+.devi-live-dot{
+  flex:0 0 8px;
+  width:8px;
+  height:8px;
+  margin-top:5px;
+  border-radius:50%;
+  background:#48dfff;
+  box-shadow:0 0 9px #48dfff;
+}
+.devi-live-controls{
+  display:flex;
+  gap:10px;
+  margin-top:10px;
+}
+.devi-live-controls button{
+  flex:1;
+  min-height:42px;
+  border:1px solid #ffffff30;
+  border-radius:12px;
+  color:#fff;
+  font:inherit;
+  font-size:13px;
+  font-weight:600;
+}
+.devi-live-mic{
+  background:#123b59;
+}
+.devi-live-stop{
+  background:#702b37;
+}
+.devi-live-controls button:disabled{
+  opacity:.6;
+}
+@media(max-width:520px){
+  .devi-live-conversation{padding:10px}
+  .devi-live-placeholder{font-size:11px}
+}
+
+/* DEVI COMPACT HOME LAYOUT */
+body:has(#content > .free-card) #content{
+  min-height:0;
+  padding:8px 12px 8px;
+}
+
+body:has(#content > .free-card) .chat-preview{
+  display:none!important;
+}
+
+body:has(#content > .free-card) .free-card{
+  padding:8px 12px;
+  border-radius:13px;
+  font-size:12px;
+  line-height:1.25;
+}
+
+body:has(#content > .free-card) .free-card small{
+  margin-top:2px;
+  font-size:10px;
+}
+
+body:has(#content > .free-card) .greeting{
+  padding:7px 4px;
+}
+
+body:has(#content > .free-card) .greeting h2{
+  margin:2px 0;
+  font-size:22px;
+}
+
+body:has(#content > .free-card) .greeting small{
+  font-size:11px;
+}
+
+body:has(#content > .free-card) .energy{
+  padding:7px 10px;
+  border-radius:13px;
+  font-size:13px;
+}
+
+body:has(#content > .free-card) .energy small{
+  font-size:9px;
+}
+
+body:has(#content > .free-card) .heart-area{
+  height:clamp(128px, 19vh, 158px);
+  min-height:0;
+}
+
+body:has(#content > .free-card) .heart-orb{
+  width:100px;
+  height:100px;
+}
+
+body:has(#content > .free-card) .heart-core{
+  width:70px;
+  height:70px;
+  font-size:38px;
+}
+
+body:has(#content > .free-card) .heartbeat{
+  top:38px;
+  height:90px;
+}
+
+body:has(#content > .free-card) .live-label{
+  bottom:3px;
+  font-size:9px;
+  letter-spacing:1.5px;
+}
+
+body:has(#content > .free-card) .quick-actions{
+  gap:8px;
+  margin:6px 0 9px;
+}
+
+body:has(#content > .free-card) .quick-actions button{
+  min-height:54px;
+  padding:7px 4px;
+  border-radius:14px;
+  line-height:1.4;
+  font-size:13px;
+}
+
+body:has(#content > .free-card) .info-grid{
+  gap:7px;
+}
+
+body:has(#content > .free-card) .info-card{
+  padding:9px 7px;
+  border-radius:14px;
+  font-size:11px;
+  background:linear-gradient(145deg,#fff,#dce8ff);
+}
+
+body:has(#content > .free-card) .info-card h3{
+  margin:6px 0 3px;
+  font-size:14px;
+}
+
+body:has(#content > .free-card) .info-card small{
+  font-size:9px;
+  line-height:1.25;
+  display:block;
+}
+
+body:has(#content > .free-card) .persona-card select{
+  font-size:12px;
+  padding:3px 2px;
+}
+
+/* Extra compact sizing for shorter phone screens */
+@media(max-height:700px){
+  body:has(#content > .free-card) #content{
+    padding-top:5px;
+  }
+
+  body:has(#content > .free-card) .greeting{
+    padding:4px 4px;
+  }
+
+  body:has(#content > .free-card) .heart-area{
+    height:clamp(112px, 17vh, 132px);
+  }
+
+  body:has(#content > .free-card) .heart-orb{
+    width:88px;
+    height:88px;
+  }
+
+  body:has(#content > .free-card) .heart-core{
+    width:62px;
+    height:62px;
+    font-size:34px;
+  }
+
+  body:has(#content > .free-card) .quick-actions{
+    margin:4px 0 7px;
+  }
+
+  body:has(#content > .free-card) .quick-actions button{
+    min-height:48px;
+    padding:5px 3px;
+  }
+
+  body:has(#content > .free-card) .info-card{
+    padding:7px 5px;
+  }
+}
+
+/* DEVI CAPSULE NAVIGATION */
+.bottom-nav{
+  position:fixed;
+  z-index:20;
+  left:50%;
+  bottom:calc(8px + env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  width:calc(100% - 24px);
+  max-width:480px;
+  min-height:64px;
+  display:flex;
+  align-items:center;
+  justify-content:space-around;
+  gap:4px;
+  padding:7px 8px;
+  border:1px solid rgba(255,255,255,.85);
+  border-radius:999px;
+  background:rgba(232,239,255,.90);
+  -webkit-backdrop-filter:blur(16px);
+  backdrop-filter:blur(16px);
+  box-shadow:
+    0 8px 26px rgba(48,68,110,.25),
+    inset 0 1px 2px rgba(255,255,255,.95);
+}
+
+.bottom-nav button{
+  flex:1 1 0;
+  min-width:0;
+  min-height:48px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:3px;
+  padding:4px 1px;
+  border:0;
+  border-radius:999px;
+  background:transparent;
+  color:#34476d;
+  font-size:19px;
+  line-height:1;
+  touch-action:manipulation;
+  transition:background .18s ease, transform .18s ease;
+}
+
+.bottom-nav button:active{
+  background:rgba(115,151,220,.18);
+  transform:scale(.96);
+}
+
+.bottom-nav small{
+  display:block;
+  margin:0;
+  font-size:9px;
+  line-height:1.15;
+  white-space:nowrap;
+}
+
+/* Keep page content clear of the floating capsule */
+.app{
+  padding-bottom:calc(112px + env(safe-area-inset-bottom));
+}
+
+/* Separate Heart from Home action cards */
+body:has(#content > .free-card) .quick-actions{
+  margin:20px 0 14px;
+  gap:9px;
+}
+
+body:has(#content > .free-card) .info-grid{
+  gap:9px;
+}
+
+body:has(#content > .free-card) #content{
+  padding-bottom:18px;
+}
+
+/* Compact capsule on narrow phones */
+@media(max-width:360px){
+  .bottom-nav{
+    width:calc(100% - 18px);
+    min-height:60px;
+    padding:6px;
+    gap:2px;
+  }
+
+  .bottom-nav button{
+    min-height:46px;
+    font-size:18px;
+  }
+
+  .bottom-nav small{
+    font-size:8px;
+  }
+}
+
+/* Preserve spacing on shorter screens */
+@media(max-height:700px){
+  body:has(#content > .free-card) .quick-actions{
+    margin-top:16px;
+    margin-bottom:11px;
+  }
+}
+
+
+/* DEVI HOME COLOR CAPSULE */
+body:has(#content > .free-card) .devi-home-capsule{
+  --devi-home-panel-y:0px;
+  position:relative;
+  transform:translate3d(0,var(--devi-home-panel-y),0);
+  margin:12px 0 10px;
+  padding:8px;
+  display:flex;
+  flex-direction:column;
+  gap:9px;
+  border:1px solid rgba(255,255,255,.8);
+  border-radius:25px;
+  background:linear-gradient(135deg,rgba(112,145,255,.22),rgba(224,113,255,.18),rgba(80,220,207,.20));
+  box-shadow:0 10px 28px rgba(62,76,145,.16),inset 0 1px 2px rgba(255,255,255,.9);
+  -webkit-backdrop-filter:blur(15px);
+  backdrop-filter:blur(15px);
+  will-change:transform;
+}
+body:has(#content > .free-card) .devi-home-capsule .quick-actions,
+body:has(#content > .free-card) .devi-home-capsule .info-grid{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:8px;
+  margin:0;
+}
+body:has(#content > .free-card) .devi-home-capsule .quick-actions button,
+body:has(#content > .free-card) .devi-home-capsule .info-card{
+  min-width:0;
+  min-height:76px;
+  padding:9px 5px;
+  border:1px solid rgba(255,255,255,.72);
+  border-radius:17px;
+  color:#27345c;
+  text-align:center;
+  font-size:12px;
+  line-height:1.4;
+  overflow-wrap:anywhere;
+  box-shadow:0 5px 13px rgba(54,69,126,.13),inset 0 1px 2px rgba(255,255,255,.85);
+}
+body:has(#content > .free-card) .devi-home-capsule .quick-actions button:nth-child(1){
+  background:linear-gradient(145deg,#fff0bd,#ffbdce);
+}
+body:has(#content > .free-card) .devi-home-capsule .quick-actions button:nth-child(2){
+  background:linear-gradient(145deg,#d8f4ff,#b9caff);
+}
+body:has(#content > .free-card) .devi-home-capsule .quick-actions button:nth-child(3){
+  background:linear-gradient(145deg,#f1dcff,#d8c4ff);
+}
+body:has(#content > .free-card) .devi-home-capsule .info-card:nth-child(1){
+  background:linear-gradient(145deg,#d8fff0,#a9e8d5);
+}
+body:has(#content > .free-card) .devi-home-capsule .info-card:nth-child(2){
+  background:linear-gradient(145deg,#fff0d5,#ffd6ad);
+}
+body:has(#content > .free-card) .devi-home-capsule .info-card:nth-child(3){
+  background:linear-gradient(145deg,#e6e1ff,#c9caff);
+}
+body:has(#content > .free-card) .devi-home-capsule .info-card h3{
+  margin:5px 0 3px;
+  font-size:14px;
+}
+body:has(#content > .free-card) .devi-home-capsule .info-card small{
+  display:block;
+  font-size:9px;
+  line-height:1.25;
+}
+body:has(#content > .free-card) .devi-home-capsule .persona-card select{
+  max-width:100%;
+  font-size:11px;
+}
+@media(max-width:360px){
+  body:has(#content > .free-card) .devi-home-capsule{
+    padding:7px;
+    gap:7px;
+  }
+  body:has(#content > .free-card) .devi-home-capsule .quick-actions,
+  body:has(#content > .free-card) .devi-home-capsule .info-grid{
+    gap:6px;
+  }
+  body:has(#content > .free-card) .devi-home-capsule .quick-actions button,
+  body:has(#content > .free-card) .devi-home-capsule .info-card{
+    min-height:70px;
+    padding:7px 3px;
+    font-size:11px;
+  }
+}
+@media(max-height:700px){
+  body:has(#content > .free-card) .devi-home-capsule{
+    margin-top:8px;
+    gap:6px;
+  }
+  body:has(#content > .free-card) .devi-home-capsule .quick-actions button,
+  body:has(#content > .free-card) .devi-home-capsule .info-card{
+    min-height:62px;
+    padding:6px 3px;
+  }
+}
+/* END DEVI HOME COLOR CAPSULE */
+
+
+/* DEVI HOME CAPSULE FULL-SURFACE DRAG */
+body:has(#content > .free-card) .devi-home-capsule{
+  touch-action:none;
+  cursor:grab;
+  user-select:none;
+  -webkit-user-select:none;
+}
+body:has(#content > .free-card) .devi-home-capsule.is-dragging{
+  cursor:grabbing;
+  transition:none!important;
+  z-index:5;
+}
+body:has(#content > .free-card) .devi-home-capsule button,
+body:has(#content > .free-card) .devi-home-capsule .info-card{
+  -webkit-tap-highlight-color:transparent;
+}
+
+
+/* DEVI DETAILED WEATHER PAGE */
+.devi-weather-page{display:flex;flex-direction:column;gap:14px;padding:4px 0 24px}
+.devi-weather-toolbar{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:12px}
+.devi-weather-toolbar button,.devi-weather-google{
+  border:0;border-radius:14px;padding:10px 14px;background:linear-gradient(135deg,#d9edff,#c9d5ff);
+  color:#263c70;font-weight:700;text-decoration:none
+}
+.devi-weather-current{
+  padding:24px 18px;text-align:center;border-radius:24px;color:#fff;
+  background:linear-gradient(145deg,#4f91d9,#7b8ce0 58%,#a18bdd);
+  box-shadow:0 10px 28px rgba(62,90,160,.2)
+}
+.devi-weather-current-label{font-size:14px;opacity:.9}
+.devi-weather-temperature{font-size:58px;font-weight:800;line-height:1.25}
+.devi-weather-condition{font-size:18px;font-weight:700}
+.devi-weather-feels{font-size:13px;margin-top:7px;opacity:.9}
+.devi-weather-sun{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.devi-weather-sun article,.devi-weather-metrics article,.devi-weather-hourly article,.devi-weather-week article{
+  background:var(--card-bg,#fff);border:1px solid rgba(120,140,190,.2);
+  border-radius:16px;padding:13px;box-shadow:0 4px 14px rgba(50,70,120,.07)
+}
+.devi-weather-sun article{display:flex;flex-direction:column;gap:8px}
+.devi-weather-sun strong{font-size:20px}
+.devi-weather-page h3{font-size:16px;margin:4px 0 0}
+.devi-weather-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.devi-weather-metrics article{font-size:12px;display:flex;flex-direction:column;gap:9px}
+.devi-weather-metrics strong{font-size:17px}
+.devi-weather-hourly{display:flex;gap:9px;overflow-x:auto;padding:2px 1px 10px}
+.devi-weather-hourly article{min-width:104px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.devi-weather-hourly strong{font-size:22px}
+.devi-weather-hourly small{font-size:11px}
+.devi-weather-week{display:flex;flex-direction:column;gap:8px}
+.devi-weather-week article{display:grid;grid-template-columns:1fr 1.3fr;gap:7px;font-size:12px}
+.devi-weather-week article strong{font-size:13px}
+.devi-weather-week article small{grid-column:1/-1}
+.devi-weather-source,.devi-weather-note{font-size:11px;opacity:.75;line-height:1.5}
+.devi-weather-google{text-align:center;display:block}
+.devi-weather-toolbar button:disabled{opacity:.6}
+@media(max-width:360px){
+  .devi-weather-temperature{font-size:48px}
+  .devi-weather-metrics{gap:6px}
+  .devi-weather-metrics article{padding:10px}
+}
+
+
+/* DEVI GLOBAL LANGUAGE BUTTON */
+header .language-toggle{
+  width:38px;
+  height:38px;
+  min-width:38px;
+  padding:0;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  font-size:13px;
+  font-weight:800;
+  letter-spacing:-.5px;
+  border:1px solid rgba(255,255,255,.9);
+  touch-action:manipulation;
+}
+
+
+/* Devi brand heading: keep status directly below the fixed brand title */
+.devi-brand-heading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+.devi-brand-heading #pageTitle {
+  display: block;
+}
+.devi-brand-heading .live-label {
+  position: static !important;
+  margin: 0;
+  font-size: 10px;
+  line-height: 1.2;
+}
+
+
+/* DEVI HOME CAPSULE VISIBILITY: NAVIGATION STATE */
+body:not(.devi-home-active) #content > #deviHomeCapsule {
+  display: none !important;
+}
+body.devi-home-active #content > #deviHomeCapsule {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+/* END DEVI HOME CAPSULE VISIBILITY */
+
+
+/* DEVI HOME CAPSULE CONTROLS BOTH HOME-ONLY CAPSULES */
+body:not(.devi-home-active) #content > #deviHomeCapsule,
+body:not(.devi-home-active) .bottom-nav,
+body.devi-home-active:not(:has(#content > #deviHomeCapsule)) .bottom-nav {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body.devi-home-active #content > #deviHomeCapsule {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+}
+body.devi-home-active:has(#content > #deviHomeCapsule) .bottom-nav {
+  display: flex !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  pointer-events: auto !important;
+}
+/* END DEVI HOME CAPSULE CONTROLS BOTH HOME-ONLY CAPSULES */
+
+
+/* DEVI BOTTOM NAV HIDDEN ATTRIBUTE FIX */
+.bottom-nav[hidden] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+/* END DEVI BOTTOM NAV HIDDEN ATTRIBUTE FIX */
+
+
+/* STAGE 9-N: HEARTBEAT CHAT-ONLY MODE */
+html,
+body.heartbeat-chat-only {
+    width: 100%;
+    height: 100%;
+    min-height: 100%;
+    margin: 0;
+    overflow: hidden;
+}
+
+body.heartbeat-chat-only {
+    height: 100dvh;
+    min-height: 100dvh;
+}
+
+body.heartbeat-chat-only .app {
+    width: 100%;
+    max-width: 100%;
+    height: 100dvh;
+    min-height: 100dvh;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 0 !important;
+}
+
+body.heartbeat-chat-only > .app > header,
+body.heartbeat-chat-only > .app > #sidebar,
+body.heartbeat-chat-only > .app > .bottom-nav {
+    display: none !important;
+}
+
+body.heartbeat-chat-only #content {
+    display: flex !important;
+    flex: 1 1 auto;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    margin: 0;
+    padding: 0 !important;
+    overflow: hidden;
+}
+
+body.heartbeat-chat-only #content > :not(.chat-preview) {
+    display: none !important;
+}
+
+body.heartbeat-chat-only #content > .chat-preview {
+    display: flex !important;
+    flex: 1 1 auto;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    max-height: 100%;
+    margin: 0;
+    padding: 8px;
+    overflow: hidden;
+}
+
+body.heartbeat-chat-only #messages {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+body.heartbeat-chat-only #deviComposer {
+    flex: 0 0 auto;
+    width: 100%;
+    max-width: 100%;
+    margin: 0;
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+}
+
+body.heartbeat-chat-only #chatInput {
+    min-width: 0;
+    max-height: 30vh;
+}
+
+body.heartbeat-chat-only .bottom-nav[hidden] {
+    display: none !important;
+}
+/* END STAGE 9-N */
