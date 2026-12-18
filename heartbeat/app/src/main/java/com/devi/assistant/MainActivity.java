@@ -100,6 +100,7 @@ public class MainActivity extends ComponentActivity {
     private SpeechRecognizer speechRecognizer;
     private boolean voiceLive = false;
     private boolean ttsReady = false;
+    private TextToSpeech tts;
     private int voiceRetryCount = 0;
     private int voiceSessionId = 0;
     private int voiceAttemptId = 0;
@@ -978,16 +979,7 @@ public class MainActivity extends ComponentActivity {
 
 
 
-    @Override
 
-
-    private void showSelectedImage() {
-        if (selectedImage != null) {
-            photoPreview.setImageBitmap(selectedImage);
-            photoPreview.setVisibility(View.VISIBLE);
-            status.setText("फोटो तैयार है। अब सवाल लिखकर भेजें।");
-        }
-    }
 
     private void toggleVoiceLive() {
         if (voiceLive) {
