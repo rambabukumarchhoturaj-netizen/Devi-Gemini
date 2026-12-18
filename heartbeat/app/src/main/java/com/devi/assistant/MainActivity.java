@@ -49,27 +49,7 @@ import android.webkit.WebViewClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.JavascriptInterface;
 
-import androidx.camera.core.CameraSelector;
-import androidx.camera.core.ImageCapture;
-import androidx.camera.core.ImageCaptureException;
-import androidx.camera.core.Preview;
-import androidx.camera.lifecycle.ProcessCameraProvider;
-import androidx.camera.view.PreviewView;
-import androidx.camera.core.ImageAnalysis;
-import androidx.camera.core.ImageProxy;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import com.google.mediapipe.framework.image.MPImage;
-import com.google.mediapipe.framework.image.MediaImageBuilder;
-import com.google.mediapipe.tasks.core.BaseOptions;
-import com.google.mediapipe.tasks.vision.core.RunningMode;
-import com.google.mediapipe.tasks.vision.core.ImageProcessingOptions;
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarker;
-import com.google.mediapipe.tasks.vision.handlandmarker.HandLandmarkerResult;
 import androidx.core.content.ContextCompat;
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-import com.google.common.util.concurrent.ListenableFuture;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -88,10 +68,6 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class MainActivity extends ComponentActivity {
-    private static final int REQ_CAMERA = 101;
-    private static final int REQ_CAMERA_CAPTURE = 104;
-    private static final int REQ_LIVE_VISION_CAMERA = 105;
-    private static final int REQ_GALLERY = 102;
     private static final int REQ_AUDIO_PERMISSION = 103;
     private static final int REQ_WAKE_WORD_PERMISSION = 106;
     private static final int REQ_LOCATION = 109;
@@ -107,10 +83,6 @@ public class MainActivity extends ComponentActivity {
     private WebView heartbeatWebView;
     private TextView voiceAssistantStatus;
     private Button voiceAssistantToggle;
-    private WebView workspaceWebView;
-    private DeviTermuxBridge termuxBridge;
-    private final java.util.Set<Integer> heartbeatExecutionIds =
-        java.util.Collections.synchronizedSet(new java.util.HashSet<>());
     private TextView geminiChatStatus, geminiVoiceStatus;
     private final java.util.concurrent.atomic.AtomicInteger heartbeatChatRequestIds =
         new java.util.concurrent.atomic.AtomicInteger(7000);
@@ -122,23 +94,6 @@ public class MainActivity extends ComponentActivity {
         new java.util.HashMap<>();
     private ImageView photoPreview;
     private Bitmap selectedImage;
-    private Dialog cameraDialog;
-    private ImageCapture imageCapture;
-    private PreviewView liveVisionPreviewView;
-    private TextView liveVisionStatus;
-    private TextView liveVisionGesture;
-    private ImageAnalysis liveVisionAnalysis;
-    private volatile HandLandmarker handLandmarker;
-    private final Object liveVisionLock = new Object();
-    private volatile boolean liveVisionDestroyed = false;
-    private final ExecutorService liveVisionExecutor =
-        Executors.newSingleThreadExecutor();
-    private volatile boolean liveVisionRunning = false;
-    private volatile boolean liveVisionStarting = false;
-    private boolean liveVisionCameraBound = false;
-    private long liveVisionLastTimestamp = 0;
-    private ProcessCameraProvider cameraProvider;
-    private TextToSpeech tts;
     private MediaPlayer voicePreviewPlayer;
     private File voicePreviewFile;
     private int voicePreviewToken = 0;
@@ -162,8 +117,6 @@ public class MainActivity extends ComponentActivity {
     private DeviDailyLifeManager dailyLifeManager;
     private DeviLocalModelClient localModelClient;
     private DeviLocalMindClient localMindClient;
-    private volatile String workspacePtySessionId = "";
-    private volatile String workspacePtyWorkingDirectory = "";
     private android.widget.CheckBox localModelCheckBox;
     private int bg = Color.rgb(245, 243, 251);
     private int panel = Color.WHITE;
@@ -203,13 +156,7 @@ public class MainActivity extends ComponentActivity {
         initSpeechAndTts();
     }
 
-    private GradientDrawable rounded(int color, int stroke) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(themePalette == null ? color : themePalette.surfaceColor(color));
-        d.setCornerRadius(dp(18));
-        d.setStroke(dp(1), themePalette == null ? stroke : themePalette.surfaceColor(stroke));
-        return d;
-    }
+
 
     private TextView label(String value, int size, int color) {
         TextView t = new TextView(this);
@@ -219,18 +166,7 @@ public class MainActivity extends ComponentActivity {
         return t;
     }
 
-    private Button makeButton(String text, int color) {
-        Button b = new Button(this);
-        b.setText(text);
-        int resolved = themePalette == null ? color : themePalette.buttonColor(color);
-        b.setTextColor(themePalette == null ? Color.WHITE : themePalette.buttonTextColor(resolved));
-        b.setAllCaps(false);
-        b.setTextSize(16);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        b.setBackground(rounded(resolved, themePalette == null ? color : themePalette.border()));
-        b.setElevation(dp(themePalette != null && themePalette.name().equals(DeviThemePalette.MAYA) ? 4 : 1));
-        return b;
-    }
+
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
@@ -293,108 +229,6 @@ public class MainActivity extends ComponentActivity {
 
 
 
-
-
-    private final class WorkspaceJavascriptBridge {
-        @JavascriptInterface
-        public void requestCommandInDirectory(String command, String workingDirectory) {
-            runOnUiThread(() -> requestWorkspaceCommand(command, workingDirectory));
-        }
-        @JavascriptInterface
-        public void connectPersistentTerminal(String workingDirectory) {
-            apiCheckExecutor.execute(() -> {
-                try {
-                    JSONObject session = localMindClient.createTerminal(
-                        workingDirectory, 100, 30);
-                    String sessionId = session.optString("id", "");
-                    runOnUiThread(() -> {
-                        workspacePtySessionId = sessionId;
-                        workspacePtyWorkingDirectory = session.optString("cwd", workingDirectory);
-                        workspaceEvaluate("window.deviPtySessionConnected && window.deviPtySessionConnected("
-                            + JSONObject.quote(session.toString()) + ")");
-                    });
-                } catch (Exception e) {
-                    String message = e.getMessage() == null ? "PTY service unavailable" : e.getMessage();
-                    runOnUiThread(() -> workspaceEvaluate("window.deviPtyError && window.deviPtyError("
-                        + JSONObject.quote(message) + ")"));
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void reconnectPersistentTerminal(String sessionId) {
-            apiCheckExecutor.execute(() -> {
-                try {
-                    JSONObject listing = localMindClient.listTerminals();
-                    org.json.JSONArray sessions = listing.optJSONArray("sessions");
-                    JSONObject found = null;
-                    if (sessions != null) for (int i = 0; i < sessions.length(); i++) {
-                        JSONObject candidate = sessions.optJSONObject(i);
-                        if (candidate != null && sessionId.equals(candidate.optString("id"))) {
-                            found = candidate; break;
-                        }
-                    }
-                    if (found == null) throw new IllegalStateException("Saved terminal session is no longer running");
-                    JSONObject restored = found;
-                    runOnUiThread(() -> {
-                        workspacePtySessionId = sessionId;
-                        workspacePtyWorkingDirectory = restored.optString("cwd", "");
-                        workspaceEvaluate("window.deviPtySessionConnected && window.deviPtySessionConnected("
-                            + JSONObject.quote(restored.toString()) + ")");
-                    });
-                } catch (Exception e) {
-                    String message = e.getMessage() == null ? "Unable to reconnect PTY" : e.getMessage();
-                    runOnUiThread(() -> workspaceEvaluate("window.deviPtyError && window.deviPtyError("
-                        + JSONObject.quote(message) + ")"));
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void pollPersistentTerminal(String sessionId, long offset) {
-            apiCheckExecutor.execute(() -> {
-                try {
-                    JSONObject result = localMindClient.pollTerminal(sessionId, offset);
-                    workspaceEvaluate("window.deviPtyOutput && window.deviPtyOutput("
-                        + JSONObject.quote(result.toString()) + ")");
-                } catch (Exception e) {
-                    String message = e.getMessage() == null ? "PTY poll failed" : e.getMessage();
-                    workspaceEvaluate("window.deviPtyError && window.deviPtyError("
-                        + JSONObject.quote(message) + ")");
-                }
-            });
-        }
-
-        @JavascriptInterface
-        public void closePersistentTerminal() {
-            runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
-                .setTitle("Close persistent terminal?")
-                .setMessage("This closes the shell and interrupts any command still running in it.")
-                .setNegativeButton("Keep open", null)
-                .setPositiveButton("Close terminal", (dialog, which) -> {
-                    String sessionId = workspacePtySessionId;
-                    apiCheckExecutor.execute(() -> {
-                        try {
-                            localMindClient.closeTerminal(sessionId);
-                            workspacePtySessionId = "";
-                            workspacePtyWorkingDirectory = "";
-                            workspaceEvaluate("window.deviPtyDisconnected && window.deviPtyDisconnected()");
-                        } catch (Exception e) {
-                            String message = e.getMessage() == null ? "Unable to close terminal" : e.getMessage();
-                            workspaceEvaluate("window.deviPtyError && window.deviPtyError("
-                                + JSONObject.quote(message) + ")");
-                        }
-                    });
-                }).show());
-        }
-
-        @JavascriptInterface
-        public String getConnectionStatus() {
-            if (termuxBridge == null || !termuxBridge.isTermuxInstalled()) return "Termux is not installed";
-            if (!termuxBridge.hasRunPermission()) return "Termux RUN_COMMAND permission is not granted";
-            return "Termux installed · RUN_COMMAND permission granted";
-        }
-    }
 
 
     private void heartbeatEvaluate(String script) {
@@ -837,65 +671,9 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
-    private void workspaceEvaluate(String script) {
-        if (workspaceWebView == null) return;
-        workspaceWebView.post(() -> {
-            if (workspaceWebView != null) {
-                workspaceWebView.evaluateJavascript(script, null);
-            }
-        });
-    }
 
-    private void requestWorkspaceCommand(String command, String workingDirectory) {
-        if (command == null || command.trim().isEmpty()) return;
-        final String exactCommand = command.trim();
-        final String exactWorkingDirectory = !workspacePtySessionId.isEmpty()
-                && !workspacePtyWorkingDirectory.isEmpty()
-            ? workspacePtyWorkingDirectory
-            : (workingDirectory == null || workingDirectory.trim().isEmpty()
-                ? "/data/data/com.termux/files/home" : workingDirectory.trim());
-        new AlertDialog.Builder(this)
-            .setTitle("Confirm Termux command")
-            .setMessage("यह command आपके Termux environment में चलेगी।\n\n"
-                + "Directory: " + exactWorkingDirectory + "\n\n"
-                + exactCommand + "\n\nक्या इसे चलाना है?")
-            .setNegativeButton("Cancel", (d, w) ->
-                workspaceEvaluate("window.deviCommandCancelled && window.deviCommandCancelled()"))
-            .setPositiveButton("Run command", (d, w) -> {
-                if (!workspacePtySessionId.isEmpty() && localMindClient != null) {
-                    String sessionId = workspacePtySessionId;
-                    apiCheckExecutor.execute(() -> {
-                        try {
-                            localMindClient.writeTerminal(sessionId, exactCommand);
-                            workspaceEvaluate("window.deviPtyCommandSent && window.deviPtyCommandSent()");
-                        } catch (Exception e) {
-                            String message = e.getMessage() == null ? "PTY command send failed" : e.getMessage();
-                            workspaceEvaluate("window.deviCommandError && window.deviCommandError("
-                                + JSONObject.quote(message) + ")");
-                        }
-                    });
-                    return;
-                }
-                if (termuxBridge == null) {
-                    workspaceEvaluate("window.deviCommandError && window.deviCommandError('Termux bridge unavailable')");
-                    return;
-                }
-                termuxBridge.runCommand(exactCommand, exactWorkingDirectory,
-                    new DeviTermuxBridge.Callback() {
-                        @Override
-                        public void onStarted(int id) {
-                            workspaceEvaluate("window.deviCommandStarted && window.deviCommandStarted("
-                                + id + ")");
-                        }
-                        @Override
-                        public void onError(String message) {
-                            workspaceEvaluate("window.deviCommandError && window.deviCommandError("
-                                + JSONObject.quote(message) + ")");
-                        }
-                    });
-            })
-            .show();
-    }
+
+
 
 
 
@@ -1182,430 +960,26 @@ public class MainActivity extends ComponentActivity {
 
 
 
-    private void startLiveVision() {
-        if (liveVisionRunning || liveVisionStarting || liveVisionDestroyed) return;
 
-        if (checkSelfPermission(Manifest.permission.CAMERA)
-                != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(
-                new String[]{Manifest.permission.CAMERA},
-                REQ_LIVE_VISION_CAMERA
-            );
-            return;
-        }
 
-        closeCameraPreview();
-        liveVisionRunning = true;
-        liveVisionStarting = true;
-        liveVisionLastTimestamp = 0;
 
-        if (liveVisionStatus != null) {
-            liveVisionStatus.setText("स्थिति: Hand model तैयार हो रहा है...");
-        }
-        if (liveVisionGesture != null) {
-            liveVisionGesture.setText("Gesture: प्रतीक्षा करें");
-        }
 
-        liveVisionExecutor.execute(() -> {
-            try {
-                BaseOptions baseOptions = BaseOptions.builder()
-                    .setModelAssetPath("hand_landmarker.task")
-                    .build();
 
-                HandLandmarker.HandLandmarkerOptions options =
-                    HandLandmarker.HandLandmarkerOptions.builder()
-                        .setBaseOptions(baseOptions)
-                        .setRunningMode(RunningMode.VIDEO)
-                        .setNumHands(1)
-                        .setMinHandDetectionConfidence(0.5f)
-                        .setMinHandPresenceConfidence(0.5f)
-                        .setMinTrackingConfidence(0.5f)
-                        .build();
 
-                HandLandmarker model =
-                    HandLandmarker.createFromOptions(this, options);
 
-                synchronized (liveVisionLock) {
-                    if (!liveVisionRunning || liveVisionDestroyed) {
-                        model.close();
-                        return;
-                    }
-                    handLandmarker = model;
-                }
 
-                runOnUiThread(() -> {
-                    if (!liveVisionRunning || liveVisionDestroyed || isFinishing()) {
-                        liveVisionStarting = false;
-                        return;
-                    }
-                    bindLiveVisionCamera();
-                });
 
-            } catch (Exception e) {
-                liveVisionRunning = false;
-                liveVisionStarting = false;
-                runOnUiThread(() -> {
-                    if (liveVisionStatus != null) {
-                        liveVisionStatus.setText(
-                            "Model error: " + e.getMessage()
-                        );
-                    }
-                });
-            }
-        });
-    }
 
-    private void bindLiveVisionCamera() {
-        if (!liveVisionRunning || liveVisionPreviewView == null) return;
 
-        try {
-            ListenableFuture<ProcessCameraProvider> future =
-                ProcessCameraProvider.getInstance(this);
 
-            future.addListener(() -> {
-                if (!liveVisionRunning || liveVisionDestroyed || isFinishing()) return;
 
-                try {
-                    ProcessCameraProvider provider = future.get();
-                    if (!liveVisionRunning || liveVisionDestroyed || isFinishing()) return;
-                    cameraProvider = provider;
 
-                    Preview preview = new Preview.Builder().build();
-                    preview.setSurfaceProvider(
-                        liveVisionPreviewView.getSurfaceProvider()
-                    );
 
-                    ImageAnalysis analysis = new ImageAnalysis.Builder()
-                        .setBackpressureStrategy(
-                            ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST
-                        )
-                        .build();
-
-                    liveVisionAnalysis = analysis;
-                    analysis.setAnalyzer(
-                        liveVisionExecutor,
-                        this::processLiveVisionFrame
-                    );
-
-                    liveVisionCameraBound = true;
-                    provider.bindToLifecycle(
-                        this,
-                        CameraSelector.DEFAULT_FRONT_CAMERA,
-                        preview,
-                        analysis
-                    );
-                    liveVisionStarting = false;
-
-                    if (liveVisionStatus != null) {
-                        liveVisionStatus.setText(
-                            "स्थिति: Live Hand Tracking चालू है"
-                        );
-                    }
-
-                } catch (Exception e) {
-                    liveVisionStarting = false;
-                    stopLiveVision();
-                    if (liveVisionStatus != null) {
-                        liveVisionStatus.setText(
-                            "Camera error: " + e.getMessage()
-                        );
-                    }
-                }
-            }, ContextCompat.getMainExecutor(this));
-
-        } catch (Exception e) {
-            liveVisionStarting = false;
-            stopLiveVision();
-            if (liveVisionStatus != null) {
-                liveVisionStatus.setText(
-                    "Camera error: " + e.getMessage()
-                );
-            }
-        }
-    }
-
-    private void processLiveVisionFrame(ImageProxy imageProxy) {
-        MPImage mpImage = null;
-
-        try {
-            HandLandmarker activeModel = handLandmarker;
-            if (!liveVisionRunning || activeModel == null) return;
-
-            android.media.Image mediaImage = imageProxy.getImage();
-            if (mediaImage == null) return;
-
-            mpImage = new MediaImageBuilder(mediaImage).build();
-
-            long timestamp = Math.max(
-                android.os.SystemClock.uptimeMillis(),
-                liveVisionLastTimestamp + 1
-            );
-            liveVisionLastTimestamp = timestamp;
-
-            ImageProcessingOptions processingOptions =
-                ImageProcessingOptions.builder()
-                    .setRotationDegrees(
-                        imageProxy.getImageInfo().getRotationDegrees()
-                    )
-                    .build();
-
-            HandLandmarkerResult result =
-                activeModel.detectForVideo(
-                    mpImage, processingOptions, timestamp
-                );
-
-            final boolean foundHand =
-                result != null && !result.landmarks().isEmpty();
-
-            runOnUiThread(() -> {
-                if (!liveVisionRunning) return;
-
-                if (liveVisionGesture != null) {
-                    liveVisionGesture.setText(
-                        foundHand
-                            ? "Gesture: हाथ मिला — landmarks तैयार"
-                            : "Gesture: कोई हाथ नहीं"
-                    );
-                }
-            });
-
-        } catch (Exception e) {
-            runOnUiThread(() -> {
-                if (liveVisionRunning && liveVisionStatus != null) {
-                    liveVisionStatus.setText(
-                        "Tracking error: " + e.getMessage()
-                    );
-                }
-            });
-        } finally {
-            if (mpImage != null) mpImage.close();
-            imageProxy.close();
-        }
-    }
-
-    private void stopLiveVision() {
-        liveVisionRunning = false;
-        liveVisionStarting = false;
-
-        if (liveVisionAnalysis != null) {
-            liveVisionAnalysis.clearAnalyzer();
-            liveVisionAnalysis = null;
-        }
-
-        if (liveVisionCameraBound && cameraProvider != null) {
-            try {
-                cameraProvider.unbindAll();
-            } catch (Exception e) {
-                android.util.Log.e("DeviLiveVision", "Camera unbind failed", e);
-            } finally {
-                cameraProvider = null;
-                liveVisionCameraBound = false;
-            }
-        }
-
-        HandLandmarker oldModel;
-        synchronized (liveVisionLock) {
-            oldModel = handLandmarker;
-            handLandmarker = null;
-        }
-
-        if (oldModel != null) {
-            if (!liveVisionExecutor.isShutdown()) {
-                liveVisionExecutor.execute(oldModel::close);
-            } else {
-                oldModel.close();
-            }
-        }
-
-        liveVisionLastTimestamp = 0;
-
-        if (liveVisionStatus != null) {
-            liveVisionStatus.setText("स्थिति: कैमरा बंद है");
-        }
-        if (liveVisionGesture != null) {
-            liveVisionGesture.setText("Gesture: कोई हाथ नहीं");
-        }
-    }
-
-
-
-    private void startCameraPreview() {
-        cameraDialog = new Dialog(this);
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(LinearLayout.VERTICAL);
-        layout.setBackgroundColor(Color.BLACK);
-
-        PreviewView previewView = new PreviewView(this);
-        previewView.setImplementationMode(
-            PreviewView.ImplementationMode.COMPATIBLE);
-        layout.addView(previewView,
-            new LinearLayout.LayoutParams(-1, 0, 1));
-
-        LinearLayout controls = new LinearLayout(this);
-        controls.setPadding(10, 8, 10, 8);
-
-        Button capture = makeButton("📸 फोटो खींचें", 0xFF1976D2);
-        Button close = makeButton("बंद करें", 0xFF8B3030);
-
-        controls.addView(capture,
-            new LinearLayout.LayoutParams(0, 54, 1));
-        LinearLayout.LayoutParams closeParams =
-            new LinearLayout.LayoutParams(0, 54, 1);
-        closeParams.setMargins(8, 0, 0, 0);
-        controls.addView(close, closeParams);
-
-        layout.addView(controls);
-        cameraDialog.setContentView(layout);
-        cameraDialog.setCancelable(true);
-        cameraDialog.setOnCancelListener(dialog -> {
-            if (cameraProvider != null) {
-                cameraProvider.unbindAll();
-                cameraProvider = null;
-            }
-            imageCapture = null;
-            cameraDialog = null;
-        });
-        cameraDialog.show();
-
-        if (cameraDialog.getWindow() != null) {
-            cameraDialog.getWindow().setLayout(
-                -1, -1);
-        }
-
-        close.setOnClickListener(v -> closeCameraPreview());
-
-        capture.setOnClickListener(v -> {
-            if (imageCapture == null) {
-                status.setText("कैमरा अभी तैयार नहीं है।");
-                return;
-            }
-
-            File photoFile = new File(
-                getCacheDir(),
-                "devi_camera_" + System.currentTimeMillis() + ".jpg");
-
-            ImageCapture.OutputFileOptions options =
-                new ImageCapture.OutputFileOptions.Builder(photoFile).build();
-
-            imageCapture.takePicture(
-                options,
-                ContextCompat.getMainExecutor(this),
-                new ImageCapture.OnImageSavedCallback() {
-                    @Override
-                    public void onImageSaved(
-                            ImageCapture.OutputFileResults result) {
-                        Bitmap bitmap = decodeCameraPhoto(photoFile);
-                        if (bitmap != null) {
-                            selectedImage = bitmap;
-                            closeCameraPreview();
-                            showSelectedImage();
-                        } else {
-                            status.setText("फोटो पढ़ने में समस्या हुई।");
-                        }
-                    }
-
-                    @Override
-                    public void onError(ImageCaptureException error) {
-                        status.setText(
-                            "फोटो खींचने में समस्या: " + error.getMessage());
-                    }
-                });
-        });
-
-        ListenableFuture<ProcessCameraProvider> future =
-            ProcessCameraProvider.getInstance(this);
-
-        future.addListener(() -> {
-            try {
-                cameraProvider = future.get();
-
-                Preview preview = new Preview.Builder().build();
-                preview.setSurfaceProvider(
-                    previewView.getSurfaceProvider());
-
-                imageCapture = new ImageCapture.Builder()
-                    .setCaptureMode(
-                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
-                    .build();
-
-                cameraProvider.unbindAll();
-                cameraProvider.bindToLifecycle(
-                    this,
-                    CameraSelector.DEFAULT_BACK_CAMERA,
-                    preview,
-                    imageCapture
-                );
-
-                status.setText("Camera Live चालू है। फोटो खींच सकते हैं।");
-
-            } catch (Exception error) {
-                status.setText(
-                    "कैमरा शुरू नहीं हुआ: " + error.getMessage());
-                closeCameraPreview();
-            }
-        }, ContextCompat.getMainExecutor(this));
-    }
-
-    private Bitmap decodeCameraPhoto(File file) {
-        try {
-            BitmapFactory.Options bounds = new BitmapFactory.Options();
-            bounds.inJustDecodeBounds = true;
-            BitmapFactory.decodeFile(file.getAbsolutePath(), bounds);
-
-            BitmapFactory.Options options = new BitmapFactory.Options();
-            int sample = 1;
-            while (bounds.outWidth / sample > 2048
-                    || bounds.outHeight / sample > 2048) {
-                sample *= 2;
-            }
-            options.inSampleSize = sample;
-
-            return BitmapFactory.decodeFile(
-                file.getAbsolutePath(), options);
-        } catch (Exception error) {
-            return null;
-        }
-    }
-
-    private void closeCameraPreview() {
-        if (cameraProvider != null) {
-            cameraProvider.unbindAll();
-            cameraProvider = null;
-        }
-        imageCapture = null;
-
-        if (cameraDialog != null && cameraDialog.isShowing()) {
-            cameraDialog.dismiss();
-        }
-        cameraDialog = null;
-    }
 
 
 
     @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-                if (resultCode != RESULT_OK || data == null) return;
-        try {
-            if (requestCode == REQ_CAMERA_CAPTURE) {
-                Bundle extras = data.getExtras();
-                if (extras != null && extras.get("data") instanceof Bitmap) {
-                    selectedImage = (Bitmap) extras.get("data");
-                    showSelectedImage();
-                }
-            } else if (requestCode == REQ_GALLERY) {
-                Uri uri = data.getData();
-                if (uri != null) {
-                    try (InputStream in = getContentResolver().openInputStream(uri)) {
-                        selectedImage = BitmapFactory.decodeStream(in);
-                    }
-                    showSelectedImage();
-                }
-            }
-        } catch (Exception e) {
-            status.setText("फोटो खोलने में समस्या: " + e.getMessage());
-        }
-    }
+
 
     private void showSelectedImage() {
         if (selectedImage != null) {
@@ -2259,21 +1633,7 @@ public class MainActivity extends ComponentActivity {
             }
             return;
         }
-        if (requestCode == REQ_LIVE_VISION_CAMERA) {
-            if (grantResults.length > 0 &&
-                    grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startLiveVision();
-            } else if (liveVisionStatus != null) {
-                liveVisionStatus.setText("कैमरा अनुमति जरूरी है।");
-            }
-        } else if (requestCode == REQ_CAMERA) {
-            if (grantResults.length > 0 &&
-                    grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startCameraPreview();
-            } else {
-                status.setText("Camera के लिए अनुमति जरूरी है।");
-            }
-        } else if (requestCode == REQ_AUDIO_PERMISSION && grantResults.length > 0 &&
+        if (requestCode == REQ_AUDIO_PERMISSION && grantResults.length > 0 &&
             grantResults[0] == PackageManager.PERMISSION_GRANTED) {
             voiceSessionId++;
             voiceRetryCount = 0;
@@ -2295,27 +1655,7 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
-    @Override
-    protected void onResume() {
-        super.onResume();
-        DeviTermuxResultService.setListener((id, stdout, stderr,
-                exitCode, errorCode, errorMessage) -> {
-            String js = "window.deviCommandResult && window.deviCommandResult("
-                + id + "," + JSONObject.quote(stdout) + ","
-                + JSONObject.quote(stderr) + "," + exitCode + ","
-                + errorCode + "," + JSONObject.quote(errorMessage) + ")";
-            workspaceEvaluate(js);
-        });
-        DeviTermuxResultService.setHeartbeatListener((id, stdout, stderr,
-                exitCode, errorCode, errorMessage) -> {
-            if (!heartbeatExecutionIds.remove(id)) return;
-            String js = "window.deviChatResult && window.deviChatResult("
-                + id + "," + JSONObject.quote(stdout) + ","
-                + JSONObject.quote(stderr) + "," + exitCode + ","
-                + errorCode + "," + JSONObject.quote(errorMessage) + ")";
-            heartbeatEvaluate(js);
-        });
-    }
+
 
 
     private void stopVoicePreview() {
@@ -2342,9 +1682,6 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onPause() {
         stopVoicePreview();
-        if (liveVisionRunning) {
-            stopLiveVision();
-        }
         if (voiceLive) {
             voiceLive = false;
             voiceSessionId++;
@@ -2371,24 +1708,12 @@ public class MainActivity extends ComponentActivity {
     protected void onDestroy() {
         stopVoicePreview();
         apiCheckExecutor.shutdownNow();
-        liveVisionDestroyed = true;
-        stopLiveVision();
-        liveVisionExecutor.shutdown();
         wakeWordSetupExecutor.shutdownNow();
-        closeCameraPreview();
         voiceLive = false;
         voiceSessionId++;
         if (speechRecognizer != null) speechRecognizer.destroy();
         if (tts != null) tts.shutdown();
         executor.shutdownNow();
-        DeviTermuxResultService.setListener(null);
-        DeviTermuxResultService.setHeartbeatListener(null);
-        heartbeatExecutionIds.clear();
-        if (workspaceWebView != null) {
-            workspaceWebView.removeJavascriptInterface("DeviWorkspace");
-            workspaceWebView.destroy();
-            workspaceWebView = null;
-        }
         if (heartbeatWebView != null) {
             heartbeatWebView.removeJavascriptInterface("HeartbeatChat");
             heartbeatWebView.destroy();
