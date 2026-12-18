@@ -1,35 +1,7 @@
 
-const menuItems = [
- "Features & Status","Home","Devi Home","Markets","Documents","My photos",
- "Website / Coding","Settings","Advanced","Optional",
- "Battery saver","Connectors"
-];
-
-const menu = document.getElementById("menu");
-
-menuItems.forEach(name=>{
- const b = document.createElement("button");
- b.className = "menu-item";
- b.textContent = "✦  " + name + "   ›";
- b.onclick = ()=>{
-   if(name === "Features & Status"
-      && window.HeartbeatChat
-      && typeof window.HeartbeatChat.openFeatureStatus === "function"){
-     window.HeartbeatChat.openFeatureStatus();
-     return;
-   }
-   if(name === "Settings"
-      && window.HeartbeatChat
-      && typeof window.HeartbeatChat.openSettings === "function"){
-     window.HeartbeatChat.openSettings();
-     return;
-   }
-   window.openPage(name);
- };
- menu.appendChild(b);
-});
-
-document.getElementById("menuBtn").onclick = toggleSidebar;
+document.getElementById("settingsBtn").onclick = ()=>{
+  if(window.openPage) window.openPage("Settings");
+};
 
 document.querySelectorAll(".bottom-nav button").forEach(b=>{
  b.addEventListener("click", ()=>{

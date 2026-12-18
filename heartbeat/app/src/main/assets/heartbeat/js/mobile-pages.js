@@ -561,42 +561,17 @@ function renderWeather(){
   load();
 }
 
-function renderModes(){
-  stopCamera();
-  const body = pageShell("Modes", "अपनी गतिविधि के अनुसार Devi का UI Mode चुनें।");
-  const modes = [
-    ["Padhai","📚","पढ़ाई और सीखना"],
-    ["Khel","🎮","खेल और मनोरंजन"],
-    ["Mood","🌤","मूड और दैनिक गतिविधियाँ"],
-    ["Journal","✍️","नोट्स और जर्नल"],
-    ["Assistant","✦","रोज़मर्रा के काम"]
-  ];
-  const grid = document.createElement("div");
-  grid.className = "devi-mode-grid";
-  modes.forEach(([name,icon,description])=>{
-    const button = document.createElement("button");
-    button.className = "devi-mode-card";
-    const symbol = document.createElement("span");
-    symbol.textContent = icon;
-    const heading = document.createElement("strong");
-    heading.textContent = name;
-    const detail = document.createElement("small");
-    detail.textContent = description;
-    button.append(symbol,heading,detail);
-    button.onclick = ()=>{
-      try{ localStorage.setItem("devi-selected-mode",name); }catch(error){}
-      document.querySelectorAll(".devi-mode-card").forEach(el=>el.classList.remove("selected"));
-      button.classList.add("selected");
-    };
-    grid.appendChild(button);
-  });
-  body.appendChild(grid);
-  const saved = localStorage.getItem("devi-selected-mode");
-  if(saved){
-    [...grid.children].forEach(button=>{
-      if(button.querySelector("strong").textContent === saved) button.classList.add("selected");
-    });
-  }
+function renderPendingFeature(name){
+  const body = pageShell(name, "यह फीचर अभी Pending है।");
+  body.innerHTML = `
+    <section class="devi-feature-card">
+      <div class="devi-feature-symbol">✦</div>
+      <h3>${name}</h3>
+      <p>यह सुविधा अभी पूरी नहीं हुई है। इसे Connected बताकर नहीं दिखाया जाएगा।</p>
+      <button type="button" class="devi-primary-action" id="pendingOpenChat">Devi Chat खोलें</button>
+    </section>`;
+  document.getElementById("pendingOpenChat").onclick =
+    ()=> window.openPage("Chat");
 }
 
 // Home Capsule: drag from anywhere while preserving normal button taps.
@@ -700,7 +675,14 @@ window.DEVI_OPEN_SPECIAL_PAGE = function(name){
   if(name === "Voice"){ renderVoice(); return true; }
   if(name === "Scan"){ renderScan(); return true; }
   if(name === "Mind" || name === "Yaadein"){ renderMind(); return true; }
-  if(name === "Modes"){ renderModes(); return true; }
+  if(name === "Settings" && window.DEVI_RENDER_SETTINGS){
+    window.DEVI_RENDER_SETTINGS();
+    return true;
+  }
+  if(name === "Gaane" || name === "Padhai" || name === "Journal"){
+    renderPendingFeature(name);
+    return true;
+  }
   if(name === "Weather" || name === "Mausam"){ renderWeather(); return true; }
   return false;
 };

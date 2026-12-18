@@ -97,6 +97,7 @@ public class MainActivity extends ComponentActivity {
     private static final int REQ_HOME_PHOTOS = 107;
     private static final int REQ_GEMMA_MODEL = 108;
     private static final int REQ_LOCATION = 109;
+    private static final int REQ_APP_PERMISSION = 110;
     private static final int MAX_UPLOADED_HOME_PHOTOS = 20;
 
     private EditText openRouterKey, geminiKey, groqKey, questionInput;
@@ -145,6 +146,7 @@ public class MainActivity extends ComponentActivity {
         new java.util.concurrent.atomic.AtomicInteger(7000);
     private volatile String pendingLocationQuestion;
     private volatile boolean geminiConnectionVerified = false;
+    private volatile java.util.List<GeminiModelCatalog.Model> discoveredTextModels;
 
     private FrameLayout actionPanel;
     private ImageView deviAvatar;
@@ -630,6 +632,30 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void buildScreen() {
+        pageHost = new FrameLayout(this);
+        pageHost.setBackgroundColor(themePalette.background());
+
+        // Detached helpers used by the voice/chat engine. The visible UI is the
+        // single DEVI WebView; no legacy native screens are constructed.
+        status = new TextView(this);
+        questionInput = new EditText(this);
+        photoPreview = new ImageView(this);
+
+        buildHeartbeatPage();
+        setContentView(pageHost);
+
+        getOnBackPressedDispatcher().addCallback(
+            this,
+            new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    finish();
+                }
+            }
+        );
+    }
+
+    private void buildLegacyScreen() {
         LinearLayout screenRoot = new LinearLayout(this);
         screenRoot.setOrientation(LinearLayout.VERTICAL);
         screenRoot.setBackgroundColor(bg);
@@ -2749,15 +2775,264 @@ public class MainActivity extends ComponentActivity {
         }
 
         @android.webkit.JavascriptInterface
-        public void openSettings() {
-            runOnUiThread(() -> {
-                if (settingsButton != null) settingsButton.performClick();
+        public void requestGeminiState() {
+            sendGeminiState(null);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void saveGeminiKey(String key) {
+            final String clean = key == null ? "" : key.trim();
+            if (clean.isEmpty() || clean.length() > 512) {
+                sendGeminiMessage("API key खाली या बहुत लंबी है।", true);
+                return;
+            }
+            apiCheckExecutor.execute(() -> {
+                if (secretStore.put("gemini_key", clean)) {
+                    prefs.edit().remove("gemini_key").apply();
+                    geminiConnectionVerified = false;
+                    sendGeminiState("API key सुरक्षित रूप से सेव हो गई। अब Test करें।");
+                } else {
+                    sendGeminiMessage(
+                        "API key सुरक्षित storage में सेव नहीं हो सकी।", true);
+                }
             });
         }
 
         @android.webkit.JavascriptInterface
-        public void openFeatureStatus() {
-            runOnUiThread(() -> openSettingsPageFromHome("Features & Status"));
+        public void clearGeminiKey() {
+            runOnUiThread(() -> new AlertDialog.Builder(MainActivity.this)
+                .setTitle("Gemini key हटाएँ?")
+                .setMessage("Key इस फोन के encrypted storage से हट जाएगी। Chat और Voice तब तक काम नहीं करेंगे जब तक नई key सेव न हो।")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Remove", (d, w) -> apiCheckExecutor.execute(() -> {
+                    secretStore.remove("gemini_key");
+                    prefs.edit().remove("gemini_key").apply();
+                    geminiConnectionVerified = false;
+                    sendGeminiState("API key हटा दी गई।");
+                }))
+                .show());
+        }
+
+        @android.webkit.JavascriptInterface
+        public void testGemini() {
+            final String key = savedGeminiKey();
+            if (key.isEmpty()) {
+                sendGeminiMessage("पहले Gemini API key सेव करें।", true);
+                return;
+            }
+            final String model = savedGeminiModel();
+            sendGeminiState("Gemini connection test चल रहा है…");
+            apiCheckExecutor.execute(() -> {
+                try {
+                    java.util.List<GeminiModelCatalog.Model> models =
+                        providerManager.discoverTextChatModels(key);
+                    discoveredTextModels = models;
+                    String resolved =
+                        GeminiModelCatalog.resolveSelection(model, models);
+                    if (resolved.isEmpty()) {
+                        geminiConnectionVerified = false;
+                        sendGeminiState("चुना हुआ model अब text chat के लिए उपलब्ध नहीं है। Models में से नया model चुनें।");
+                        return;
+                    }
+                    providerManager.testConnection(
+                        DeviApiProviderManager.GEMINI, key, resolved);
+                    geminiConnectionVerified = true;
+                    prefs.edit().putString("gemini_model", resolved).apply();
+                    sendGeminiState("Gemini connection सफल · " + resolved);
+                } catch (Exception e) {
+                    geminiConnectionVerified = false;
+                    sendGeminiMessage(geminiErrorMessage(e), true);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void refreshGeminiModels() {
+            final String key = savedGeminiKey();
+            if (key.isEmpty()) {
+                sendGeminiMessage("पहले Gemini API key सेव करें।", true);
+                return;
+            }
+            sendGeminiState("Models load हो रहे हैं…");
+            apiCheckExecutor.execute(() -> {
+                try {
+                    java.util.List<GeminiModelCatalog.Model> models =
+                        providerManager.discoverTextChatModels(key);
+                    discoveredTextModels = models;
+                    String saved = savedGeminiModel();
+                    String note;
+                    if (models.isEmpty()) {
+                        note = "कोई compatible text chat model नहीं मिला।";
+                    } else if (GeminiModelCatalog
+                            .resolveSelection(saved, models).isEmpty()) {
+                        note = "Saved model अब compatible नहीं है; नया model चुनें।";
+                    } else {
+                        note = models.size() + " compatible text models मिले।";
+                    }
+                    sendGeminiState(note);
+                } catch (Exception e) {
+                    sendGeminiMessage(geminiErrorMessage(e), true);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void selectGeminiModel(String model) {
+            String id = GeminiModelCatalog.normalizeId(model);
+            if (!GeminiModelCatalog.isTextChatId(id)) {
+                sendGeminiMessage(
+                    "यह model text chat के लिए compatible नहीं है।", true);
+                return;
+            }
+            java.util.List<GeminiModelCatalog.Model> models =
+                discoveredTextModels;
+            boolean found = false;
+            if (models != null) {
+                for (GeminiModelCatalog.Model item : models) {
+                    if (item.id.equals(id)) { found = true; break; }
+                }
+            }
+            if (!found) {
+                sendGeminiMessage(
+                    "पहले Models refresh करें, फिर उपलब्ध model चुनें।", true);
+                return;
+            }
+            prefs.edit().putString("gemini_model", id).apply();
+            geminiConnectionVerified = false;
+            sendGeminiState("Model चुना गया: " + id + " · अब Test करें।");
+        }
+
+        @android.webkit.JavascriptInterface
+        public void requestAppPermission(String permission) {
+            final String which = permission == null
+                ? "" : permission.trim().toLowerCase(Locale.ROOT);
+            runOnUiThread(() -> {
+                if (which.equals("microphone")) {
+                    requestPermissions(
+                        new String[]{Manifest.permission.RECORD_AUDIO},
+                        REQ_APP_PERMISSION);
+                } else if (which.equals("location")) {
+                    requestPermissions(new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    }, REQ_APP_PERMISSION);
+                } else if (which.equals("notifications")) {
+                    if (android.os.Build.VERSION.SDK_INT >= 33) {
+                        requestPermissions(new String[]{
+                            Manifest.permission.POST_NOTIFICATIONS
+                        }, REQ_APP_PERMISSION);
+                    } else {
+                        openNotificationSettings();
+                    }
+                } else {
+                    sendGeminiMessage("अज्ञात permission।", true);
+                }
+            });
+        }
+    }
+
+    private String geminiErrorMessage(Exception e) {
+        String message = e == null ? null : e.getMessage();
+        return message == null || message.trim().isEmpty()
+            ? (e == null ? "Unknown error" : e.getClass().getSimpleName())
+            : message;
+    }
+
+    private void openNotificationSettings() {
+        try {
+            Intent intent = new Intent(
+                android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS);
+            intent.putExtra(
+                android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(intent);
+        } catch (Exception e) {
+            Toast.makeText(this, "Notification settings नहीं खुलीं।",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void sendGeminiState(String note) {
+        runOnUiThread(() -> {
+            try {
+                String json = buildGeminiStateJson(note);
+                heartbeatEvaluate("window.deviGeminiEvent && window.deviGeminiEvent("
+                    + JSONObject.quote(json) + ")");
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private void sendGeminiMessage(String text, boolean error) {
+        runOnUiThread(() -> {
+            try {
+                JSONObject data = new JSONObject()
+                    .put("type", "message")
+                    .put("text", text == null ? "" : text)
+                    .put("error", error);
+                heartbeatEvaluate("window.deviGeminiEvent && window.deviGeminiEvent("
+                    + JSONObject.quote(data.toString()) + ")");
+            } catch (Exception ignored) { }
+        });
+    }
+
+    private String buildGeminiStateJson(String note) throws Exception {
+        JSONObject data = new JSONObject();
+        data.put("type", "state");
+        data.put("keySaved", !savedGeminiKey().isEmpty());
+        data.put("model", savedGeminiModel());
+        data.put("chatStatus", geminiApiStatusText());
+        data.put("voiceStatus", liveVoiceStatusText());
+        if (note != null) data.put("note", note);
+
+        JSONArray models = new JSONArray();
+        java.util.List<GeminiModelCatalog.Model> list = discoveredTextModels;
+        if (list != null) {
+            for (GeminiModelCatalog.Model item : list) {
+                models.put(new JSONObject()
+                    .put("id", item.id)
+                    .put("name", item.readableName()));
+            }
+        }
+        data.put("models", models);
+
+        JSONArray features = new JSONArray();
+        features.put(featureJson("Chat (WebView)", geminiApiStatusText()));
+        features.put(featureJson("Live Voice", liveVoiceStatusText()));
+        features.put(featureJson("Location queries", locationStatusText()));
+        features.put(featureJson("Mind / Memory", "Connected · Local memory"));
+        features.put(featureJson("Wake Word", wakeWordStatusText()));
+        features.put(featureJson("Gemini Cloud TTS", geminiTtsStatusText()));
+        features.put(featureJson("Local AI", localAiStatusText()));
+        features.put(featureJson("Heartbeat UI", "Connected · WebView Home"));
+        features.put(featureJson("Settings", "Connected · Single in-app page"));
+        data.put("features", features);
+
+        data.put("permissions", new JSONObject()
+            .put("microphone", micPermissionGranted() ? "granted" : "denied")
+            .put("location", hasLocationPermission() ? "granted" : "denied")
+            .put("notifications", notificationsPermissionGranted()
+                ? "granted" : "denied"));
+
+        return data.toString();
+    }
+
+    private JSONObject featureJson(String name, String statusText) throws Exception {
+        return new JSONObject().put("name", name).put("status", statusText);
+    }
+
+    private boolean notificationsPermissionGranted() {
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && ContextCompat.checkSelfPermission(
+                    this, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+            return false;
+        }
+        try {
+            android.app.NotificationManager manager =
+                (android.app.NotificationManager)
+                    getSystemService(NOTIFICATION_SERVICE);
+            return manager != null && manager.areNotificationsEnabled();
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -3738,22 +4013,32 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void loadSettings() {
-        openRouterKey.setText(loadProviderSecret("openrouter_key"));
-        geminiKey.setText(loadProviderSecret("gemini_key"));
-        groqKey.setText(loadProviderSecret("groq_key"));
+        if (openRouterKey != null) {
+            openRouterKey.setText(loadProviderSecret("openrouter_key"));
+        }
+        if (geminiKey != null) {
+            geminiKey.setText(loadProviderSecret("gemini_key"));
+        }
+        if (groqKey != null) {
+            groqKey.setText(loadProviderSecret("groq_key"));
+        }
 
         int savedProvider = Math.max(0, Math.min(2, prefs.getInt("provider", 1)));
-        providerSpinner.setSelection(savedProvider);
+        if (providerSpinner != null) providerSpinner.setSelection(savedProvider);
 
         String oldModel = prefs.getString("model", "");
 
-        openRouterModelInput.setText(prefs.getString("openrouter_model",
-            savedProvider == 0 ? oldModel : "openrouter/free"));
+        if (openRouterModelInput != null) {
+            openRouterModelInput.setText(prefs.getString("openrouter_model",
+                savedProvider == 0 ? oldModel : "openrouter/free"));
+        }
 
-        geminiModelInput.setText(
-            prefs.getString("gemini_model", savedProvider == 1 ? oldModel : DeviApiProviderManager.GEMINI_DEFAULT_MODEL)
-        );
-        groqModelInput.setText(prefs.getString("groq_model", ""));
+        if (geminiModelInput != null) {
+            geminiModelInput.setText(
+                prefs.getString("gemini_model", savedProvider == 1 ? oldModel : DeviApiProviderManager.GEMINI_DEFAULT_MODEL)
+            );
+        }
+        if (groqModelInput != null) groqModelInput.setText(prefs.getString("groq_model", ""));
         updateProviderSettingsVisibility();
     }
 
@@ -5667,7 +5952,7 @@ public class MainActivity extends ComponentActivity {
     private void scheduleVoiceListening(int sessionId, long delay) {
         final int scheduledAttemptId = voiceAttemptId;
 
-        questionInput.postDelayed(() -> {
+        new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> {
             if (voiceLive && sessionId == voiceSessionId
                     && scheduledAttemptId == voiceAttemptId) {
                 startVoiceListening();
@@ -5680,7 +5965,6 @@ public class MainActivity extends ComponentActivity {
             status.setText("पहले सवाल लिखें या बोलें।");
             return;
         }
-        saveSettings();
         int provider = preferredAiProvider();
         String initialKey = providerKey(provider);
         final String key =
@@ -6211,6 +6495,10 @@ public class MainActivity extends ComponentActivity {
                     Toast.LENGTH_LONG).show();
             return;
         }
+        if (requestCode == REQ_APP_PERMISSION) {
+            sendGeminiState("Permission status अपडेट हुआ।");
+            return;
+        }
         if (requestCode == REQ_LOCATION) {
             String question = pendingLocationQuestion;
             pendingLocationQuestion = null;
@@ -6518,6 +6806,11 @@ public class MainActivity extends ComponentActivity {
             workspaceWebView.removeJavascriptInterface("DeviWorkspace");
             workspaceWebView.destroy();
             workspaceWebView = null;
+        }
+        if (heartbeatWebView != null) {
+            heartbeatWebView.removeJavascriptInterface("HeartbeatChat");
+            heartbeatWebView.destroy();
+            heartbeatWebView = null;
         }
         super.onDestroy();
     }

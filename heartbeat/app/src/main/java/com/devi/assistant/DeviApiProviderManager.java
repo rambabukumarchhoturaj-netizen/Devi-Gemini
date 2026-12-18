@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
 
 /** Shared model discovery, connectivity checks and chat requests for cloud providers. */
 public final class DeviApiProviderManager {
@@ -97,9 +98,15 @@ public final class DeviApiProviderManager {
         if (key == null || key.trim().isEmpty()) throw new Exception("API key दर्ज करें।");
         String[] models = fetchModels(provider, key.trim());
         String selected = normalizeModel(model, provider);
-        if (model != null && !model.trim().isEmpty() && !contains(models, selected)) {
-            // कस्टम/नया model ID भी आज़माएँ; 404 आने पर generate सूची से काम करने वाला
-            // model अपने आप चुन लेगा, इसलिए test सिर्फ list की वजह से fail नहीं होता।
+        if (provider == GEMINI) {
+            if (!GeminiModelCatalog.isTextChatId(selected)
+                    || !contains(models, selected)) {
+                throw new Exception("चुना हुआ Gemini model '" + selected
+                    + "' इस API key पर text chat के लिए उपलब्ध नहीं है। "
+                    + "Models refresh करके दूसरा model चुनें।");
+            }
+        } else if (model != null && !model.trim().isEmpty()
+                && !contains(models, selected)) {
             selected = model.trim();
         }
         String answer = generate(provider, key.trim(), selected,
@@ -113,42 +120,52 @@ public final class DeviApiProviderManager {
         return generateCompatible(provider, key, model, system, prompt, imageBase64);
     }
 
-    /** Sirf API key se mili hui generateContent models. */
-    private String[] liveGeminiModels(String key) throws Exception {
-        ArrayList<String> dynamic = new ArrayList<>();
-        HttpURLConnection c = open("https://generativelanguage.googleapis.com/v1beta/models", "GET", key);
+    /** Official models.list metadata, unfiltered. */
+    public List<GeminiModelCatalog.Model> discoverModels(String key) throws Exception {
+        if (key == null || key.trim().isEmpty()) {
+            throw new Exception("API key दर्ज करें।");
+        }
+        HttpURLConnection c = open(
+            "https://generativelanguage.googleapis.com/v1beta/models",
+            "GET", key.trim());
         try {
             int code = c.getResponseCode();
             String response = readBody(c);
-            requireSuccess(code, response, key);
-            JSONArray models = new JSONObject(response).optJSONArray("models");
-            if (models != null) for (int i = 0; i < models.length(); i++) {
-                JSONObject item = models.optJSONObject(i);
-                JSONArray methods = item == null ? null : item.optJSONArray("supportedGenerationMethods");
-                if (methods == null || !contains(methods, "generateContent")) continue;
-                String id = item.optString("name", "");
-                if (id.startsWith("models/")) id = id.substring(7);
-                if (!id.isEmpty() && !dynamic.contains(id)) dynamic.add(id);
-            }
-        } finally { c.disconnect(); }
+            requireSuccess(code, response, key.trim());
+            return GeminiModelCatalog.parse(response);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    public List<GeminiModelCatalog.Model> discoverTextChatModels(String key)
+            throws Exception {
+        return GeminiModelCatalog.filter(
+            discoverModels(key), GeminiModelCatalog.Task.TEXT_CHAT);
+    }
+
+    public List<GeminiModelCatalog.Model> discoverTtsModels(String key)
+            throws Exception {
+        return GeminiModelCatalog.filter(
+            discoverModels(key), GeminiModelCatalog.Task.TEXT_TO_SPEECH);
+    }
+
+    /** Sirf API key se mili hui compatible text chat models. */
+    private String[] liveGeminiModels(String key) throws Exception {
+        ArrayList<String> dynamic = new ArrayList<>();
+        for (GeminiModelCatalog.Model model : discoverTextChatModels(key)) {
+            if (!dynamic.contains(model.id)) dynamic.add(model.id);
+        }
         return dynamic.toArray(new String[0]);
     }
 
     private String[] geminiModels(String key) throws Exception {
-        String[] dynamic;
-        try {
-            dynamic = liveGeminiModels(key);
-        } catch (ApiException e) {
-            // key से model list न मिले तो भी built-in catalogue दिखाएँ; 401/403 जैसी
-            // authentication गलती को ज़रूर रिपोर्ट करें।
-            if (e.code != 404) throw e;
-            dynamic = new String[0];
+        String[] dynamic = liveGeminiModels(key);
+        if (dynamic.length == 0) {
+            throw new Exception(
+                "इस API key पर कोई compatible text chat model नहीं मिला।");
         }
-        ArrayList<String> ids = new ArrayList<>();
-        for (String builtIn : GEMINI_MODELS) ids.add(builtIn);
-        for (String id : dynamic) if (!ids.contains(id)) ids.add(id);
-        if (ids.isEmpty()) throw new Exception("इस API key पर generateContent model उपलब्ध नहीं है।");
-        return ids.toArray(new String[0]);
+        return dynamic;
     }
 
     /** एक model ID को safe बनाएँ: खाली हो या 'models/' prefix हो तो साफ़ करें। */
@@ -204,31 +221,32 @@ public final class DeviApiProviderManager {
     private String generateGemini(String key, String model, String system,
                                   String prompt, String image) throws Exception {
         String clean = normalizeModel(model, GEMINI);
-
-        try {
-            return generateGeminiOnce(key, clean, system, prompt, image);
-        } catch (ApiException first) {
-            if (first.code != 404) throw first;
-            // चुना हुआ model इस key पर उपलब्ध नहीं है (404)। key की असली सूची से
-            // काम करने वाला model ढूँढ़कर उसी के साथ जवाब दो, ताकि बार-बार 404 न आए।
-            ArrayList<String> ordered = new ArrayList<>();
-            ordered.add(GEMINI_DEFAULT_MODEL);
-            ordered.add(GEMINI_FALLBACK_MODEL);
-            try {
-                for (String live : liveGeminiModels(key)) if (!ordered.contains(live)) ordered.add(live);
-            } catch (Exception ignored) { }
-            String[] candidates = ordered.toArray(new String[0]);
-            for (String candidate : candidates) {
-                if (candidate.equals(clean)) continue;
-                try {
-                    return generateGeminiOnce(key, candidate, system, prompt, image);
-                } catch (ApiException retry) {
-                    if (retry.code != 404) throw retry;
-                }
-            }
-            throw new Exception("Gemini model '" + clean + "' इस API key पर उपलब्ध नहीं है (HTTP 404)। "
-                + "Model Selection में दूसरा model चुनें या Refresh करें।");
+        if (!GeminiModelCatalog.isTextChatId(clean)) {
+            throw new Exception("चुना हुआ model '" + clean
+                + "' text chat के लिए compatible नहीं है (audio/image model)। "
+                + "Settings में text chat model चुनें।");
         }
+
+        // One retry only for transient failures (429, 5xx, network/IO).
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return generateGeminiOnce(key, clean, system, prompt, image);
+            } catch (ApiException e) {
+                last = e;
+                if (attempt == 1 || (e.code != 429 && e.code < 500)) throw e;
+            } catch (java.io.IOException e) {
+                last = e;
+                if (attempt == 1) throw e;
+            }
+            try {
+                Thread.sleep(1200);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw last == null ? interrupted : last;
+            }
+        }
+        throw last == null ? new Exception("Gemini request असफल") : last;
     }
 
     private String generateGeminiOnce(String key, String clean, String system,
@@ -284,22 +302,23 @@ public final class DeviApiProviderManager {
         if (!validVoice)
             throw new Exception("चुनी हुई Gemini voice सूची में उपलब्ध नहीं है।");
 
-        // 3.8 पहले, फिर पुराने TTS model — जिस key पर 3.8 नहीं है उसे 404 नहीं दें।
-        String[] ttsModels = {
-            "gemini-3.8-flash-tts",
-            "gemini-2.5-flash-preview-tts",
-            "gemini-2.5-pro-preview-tts"
-        };
+        // Only models the key actually exposes for speech are tried.
+        java.util.List<GeminiModelCatalog.Model> ttsModels =
+            discoverTtsModels(key.trim());
+        if (ttsModels.isEmpty()) {
+            throw new Exception("इस API key पर कोई Gemini TTS model उपलब्ध नहीं है। Models refresh करके देखें।");
+        }
         Exception last = null;
-        for (String model : ttsModels) {
+        for (GeminiModelCatalog.Model model : ttsModels) {
             try {
-                return generateGeminiTtsOnce(key.trim(), text.trim(), voiceName, model);
+                return generateGeminiTtsOnce(
+                    key.trim(), text.trim(), voiceName, model.id);
             } catch (ApiException e) {
                 if (e.code != 404) throw e;
                 last = e;
             }
         }
-        throw new Exception("इस API key पर कोई Gemini TTS model उपलब्ध नहीं है (HTTP 404)।"
+        throw new Exception("कोई Gemini TTS model काम नहीं कर पाया।"
             + (last == null ? "" : " " + last.getMessage()));
     }
 
@@ -409,9 +428,11 @@ public final class DeviApiProviderManager {
         String safe = response == null ? "" : response;
         if (key != null && !key.isEmpty()) safe = safe.replace(key, "[redacted]");
         if (safe.length() > 240) safe = safe.substring(0, 240);
-        String reason = code == 404 ? "Model या endpoint उपलब्ध नहीं है (गलत/पुराना model ID)" :
-            code == 401 || code == 403 ? "Authentication असफल" :
-            code == 429 ? "Rate limit/quota पूरी हुई" : "Provider request असफल";
+        String reason = code == 400
+            ? "Request अस्वीकार हुई (model capability या request body जाँचें)"
+            : code == 404 ? "Model या endpoint उपलब्ध नहीं है (गलत/पुराना model ID)"
+            : code == 401 || code == 403 ? "Authentication असफल"
+            : code == 429 ? "Rate limit/quota पूरी हुई" : "Provider request असफल";
         throw new ApiException(code,
             reason + " (HTTP " + code + ")" + (safe.isEmpty() ? "" : ": " + safe));
     }
