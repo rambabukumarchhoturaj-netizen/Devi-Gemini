@@ -35,7 +35,7 @@ showing HTTP 404.
 
 ## Build
 
-- With GitHub Actions: run **Build Devi Gemini APK** from `.github/workflows/build-gemini.yml`.
+- With GitHub Actions: run **Build Devi Gemini APK** from `.github/workflows/heartbeat-build.yml`.
 - Locally: needs JDK 17 + Android SDK 35. From `heartbeat/`: `./gradlew assembleDebug`.
   Output: `heartbeat/app/build/outputs/apk/debug/app-debug.apk`.
 
