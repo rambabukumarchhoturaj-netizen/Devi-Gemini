@@ -641,7 +641,7 @@ public class DeviWakeWordService extends Service
 
                     if (cloudAllowed) {
                         answer = generateVoiceCloudResponse(
-                            prefs, provider, systemPrompt, question
+                            prefs, systemPrompt, question
                         );
                     } else {
                         answer = "Cloud उपयोग की आवश्यक अनुमति उपलब्ध नहीं है।";

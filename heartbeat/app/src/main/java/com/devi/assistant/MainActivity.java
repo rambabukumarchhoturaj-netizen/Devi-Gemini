@@ -119,8 +119,6 @@ public class MainActivity extends ComponentActivity {
 
     private final java.util.HashMap<View, float[]> normalActionPositions =
         new java.util.HashMap<>();
-    private ScrollView chatScroll;
-    private TextView status;
     private ImageView photoPreview;
     private Bitmap selectedImage;
     private Dialog cameraDialog;
@@ -250,135 +248,9 @@ public class MainActivity extends ComponentActivity {
 
 
 
-    private void addChatMessage(String sender, String message, boolean assistant) {
-        addChatMessage(sender, message, assistant,
-            java.util.UUID.randomUUID().toString());
-    }
 
-    private void addChatMessage(String sender, String message, boolean assistant,
-                                String messageId) {
-        if (chatContainer == null) return;
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        row.setGravity(assistant ? Gravity.START : Gravity.END);
-        row.setPadding(0, dp(7), 0, dp(7));
 
-        LinearLayout bubble = new LinearLayout(this);
-        bubble.setOrientation(LinearLayout.VERTICAL);
-        bubble.setPadding(dp(14), dp(10), dp(14), dp(9));
-        int bubbleColor = themePalette != null && themePalette.isLight()
-            ? (assistant ? themePalette.panel() : 0xFFE9E7F6)
-            : (assistant ? 0xFF0B0C0F : 0xFF25262B);
-        bubble.setBackground(rounded(bubbleColor,
-            themePalette != null && themePalette.isLight() ? themePalette.border()
-                : (assistant ? 0xFF0B0C0F : 0xFF34363D)));
-        TextView heading = label(assistant ? "Devi" : "आप", 12,
-            assistant ? 0xFFB5B7C0 : 0xFFD7D9E0);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        bubble.addView(heading);
-        TextView body = label(message, 16, themePalette != null && themePalette.isLight()
-            ? themePalette.text() : 0xFFF2F3F5);
-        body.setMaxWidth((int) (getResources().getDisplayMetrics().widthPixels * 0.82f));
-        body.setTextIsSelectable(true);
-        body.setPadding(0, dp(4), 0, dp(2));
-        bubble.addView(body);
 
-        if (assistant) {
-            row.addView(bubble, new LinearLayout.LayoutParams(-2, -2));
-        } else {
-            row.addView(bubble, new LinearLayout.LayoutParams(-2, -2));
-        }
-
-        if (assistant) {
-            LinearLayout actions = new LinearLayout(this);
-            actions.setOrientation(LinearLayout.HORIZONTAL);
-            actions.setGravity(Gravity.CENTER_VERTICAL);
-            actions.setPadding(0, dp(3), 0, 0);
-            String[] symbols = {"⧉", "♡", "👎", "💬", "🔊", "↗"};
-            TextView[] controls = new TextView[symbols.length];
-            for (int i = 0; i < symbols.length; i++) {
-                TextView action = label(symbols[i], 16, 0xFF9A9DA7);
-                action.setGravity(Gravity.CENTER);
-                action.setPadding(dp(6), dp(3), dp(6), dp(3));
-                action.setContentDescription(new String[] {
-                    "कॉपी", "पसंद", "नापसंद", "फीडबैक लिखें",
-                    "जवाब सुनें", "शेयर"
-                }[i]);
-                actions.addView(action, new LinearLayout.LayoutParams(-2, dp(34)));
-                controls[i] = action;
-            }
-            android.content.SharedPreferences feedback =
-                getSharedPreferences("devi_chat_feedback", MODE_PRIVATE);
-            String key = "message_" + messageId;
-            int saved = feedback.getInt(key, 0);
-            if (saved == 1) controls[1].setText("♥");
-            if (saved == -1) controls[2].setText("👎✓");
-            if (feedback.contains(key + "_comment")) controls[3].setText("💬✓");
-
-            controls[0].setOnClickListener(v -> {
-                android.content.ClipboardManager cb =
-                    (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-                if (cb != null) {
-                    cb.setPrimaryClip(ClipData.newPlainText("Devi जवाब", message));
-                    Toast.makeText(this, "जवाब कॉपी हो गया", Toast.LENGTH_SHORT).show();
-                }
-            });
-            controls[1].setOnClickListener(v -> {
-                int n = feedback.getInt(key, 0) == 1 ? 0 : 1;
-                feedback.edit().putInt(key, n).apply();
-                controls[1].setText(n == 1 ? "♥" : "♡");
-                controls[2].setText("👎");
-                controls[1].setTextColor(n == 1 ? 0xFFFF80C8 : 0xFF9A9DA7);
-                controls[2].setTextColor(0xFF9A9DA7);
-            });
-            controls[2].setOnClickListener(v -> {
-                int n = feedback.getInt(key, 0) == -1 ? 0 : -1;
-                feedback.edit().putInt(key, n).apply();
-                controls[2].setText(n == -1 ? "👎✓" : "👎");
-                controls[1].setText("♡");
-                controls[2].setTextColor(n == -1 ? 0xFFFFA080 : 0xFF9A9DA7);
-                controls[1].setTextColor(0xFF9A9DA7);
-            });
-            controls[3].setOnClickListener(v -> {
-                EditText comment = new EditText(this);
-                comment.setHint("इस जवाब में क्या सुधार होना चाहिए?");
-                comment.setMinLines(3);
-                comment.setGravity(Gravity.TOP | Gravity.START);
-                comment.setText(feedback.getString(key + "_comment", ""));
-                new AlertDialog.Builder(this).setTitle("Devi के जवाब पर Feedback")
-                    .setView(comment).setNegativeButton("रद्द", null)
-                    .setPositiveButton("सेव करें", (d, w) -> {
-                        String value = comment.getText().toString().trim();
-                        if (!value.isEmpty()) {
-                            feedback.edit().putString(key + "_comment", value)
-                                .putString(key + "_answer", message).apply();
-                            controls[3].setText("💬✓");
-                        }
-                    }).show();
-            });
-            controls[4].setOnClickListener(v -> {
-                if (tts != null && tts.isSpeaking()) {
-                    tts.stop(); controls[4].setText("🔊");
-                } else if (ttsReady && tts != null) {
-                    tts.speak(voiceMind == null ? message : voiceMind.prepareForSpeech(message),
-                        TextToSpeech.QUEUE_FLUSH, null, "devi_message_" + messageId);
-                    controls[4].setText("⏹");
-                } else Toast.makeText(this, "आवाज़ उपलब्ध नहीं है", Toast.LENGTH_SHORT).show();
-            });
-            controls[5].setOnClickListener(v -> {
-                Intent intent = new Intent(Intent.ACTION_SEND);
-                intent.setType("text/plain");
-                intent.putExtra(Intent.EXTRA_TEXT, message);
-                startActivity(Intent.createChooser(intent, "Devi का जवाब शेयर करें"));
-            });
-            bubble.addView(actions);
-        }
-
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
-        params.setMargins(0, dp(2), 0, dp(2));
-        chatContainer.addView(row, params);
-        if (chatScroll != null) chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
-    }
 
     private void buildScreen() {
         pageHost = new FrameLayout(this);
@@ -531,6 +403,18 @@ public class MainActivity extends ComponentActivity {
                 heartbeatWebView.evaluateJavascript(script, null);
             }
         });
+    }
+
+    private void appendWebChatMessage(String sender, String message,
+                                      boolean assistant) {
+        appendWebChatMessage(sender, message, assistant, "");
+    }
+
+    private void appendWebChatMessage(String sender, String message,
+                                      boolean assistant, String messageId) {
+        heartbeatEvaluate("window.deviAppendMessage && window.deviAppendMessage("
+            + JSONObject.quote(message == null ? "" : message)
+            + "," + assistant + ")");
     }
 
     private void runHeartbeatChat(String text) {
@@ -1890,18 +1774,18 @@ public class MainActivity extends ComponentActivity {
             centralMind.decide(question, selectedImage != null);
         if (mindDecision.route == DeviCentralMind.Route.BLOCKED) {
             status.setText(mindDecision.reason);
-            addChatMessage("Devi", mindDecision.reason
+            appendWebChatMessage("Devi", mindDecision.reason
                 + "। अभी कोई डेटा Cloud पर नहीं भेजा गया। यदि यह सामान्य सवाल है तो API Settings में Cloud उपयोग और Paid API की अलग-अलग सहमति चालू करें।", true);
             return;
         }
         if (mindDecision.route == DeviCentralMind.Route.LOCAL_RULE) {
-            addChatMessage("आप", question, false);
+            appendWebChatMessage("आप", question, false);
             try {
                 memoryDb.saveChat("आप", question, currentConversationId);
                 long answerId = memoryDb.saveChat("Devi", mindDecision.localAnswer, currentConversationId);
-                addChatMessage("Devi", mindDecision.localAnswer, true, String.valueOf(answerId));
+                appendWebChatMessage("Devi", mindDecision.localAnswer, true, String.valueOf(answerId));
             } catch (Exception ignored) {
-                addChatMessage("Devi", mindDecision.localAnswer, true);
+                appendWebChatMessage("Devi", mindDecision.localAnswer, true);
             }
             status.setText("स्थानीय उत्तर तैयार।");
             questionInput.setText("");
@@ -1924,7 +1808,7 @@ public class MainActivity extends ComponentActivity {
             return;
         }
 
-        addChatMessage("आप", question, false);
+        appendWebChatMessage("आप", question, false);
         questionInput.setText("");
         status.setText("Devi जवाब तैयार कर रही है...");
         final int requestVoiceSessionId = voiceSessionId;
@@ -2028,7 +1912,7 @@ public class MainActivity extends ComponentActivity {
 
                 final long savedAnswerId = finalAnswerId;
                 runOnUiThread(() -> {
-                    addChatMessage("Devi", finalAnswer, true,
+                    appendWebChatMessage("Devi", finalAnswer, true,
                         savedAnswerId > 0 ? String.valueOf(savedAnswerId)
                             : java.util.UUID.randomUUID().toString());
                     status.setText("जवाब मिल गया।");
@@ -2057,7 +1941,7 @@ public class MainActivity extends ComponentActivity {
                 String error = e.getMessage() == null ? "अज्ञात त्रुटि" : e.getMessage();
                 runOnUiThread(() -> {
                     status.setText("त्रुटि: " + error);
-                    addChatMessage("Devi", "अभी जवाब नहीं मिल पाया। API Key, इंटरनेट और मॉडल जाँचें।", true);
+                    appendWebChatMessage("Devi", "अभी जवाब नहीं मिल पाया। API Key, इंटरनेट और मॉडल जाँचें।", true);
                     if (requestWasVoiceLive && voiceLive
                             && requestVoiceSessionId == voiceSessionId) {
                         status.setText("जवाब नहीं मिला। Voice Live फिर से सुन रही हूँ...");

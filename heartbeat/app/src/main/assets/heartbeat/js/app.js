@@ -330,6 +330,16 @@ function sendMessage(){
  }
 }
 
+window.deviAppendMessage = function(text, assistant){
+ const messages = document.getElementById("messages");
+ if(!messages) return;
+ const bubble = document.createElement("div");
+ bubble.className = assistant ? "assistant-msg" : "user-msg";
+ bubble.textContent = text || "";
+ messages.appendChild(bubble);
+ messages.scrollTop = messages.scrollHeight;
+};
+
 window.deviChatStarted = function(id){
  if(heartbeatPendingBubble){
    heartbeatPendingBubble.dataset.executionId = String(id);
