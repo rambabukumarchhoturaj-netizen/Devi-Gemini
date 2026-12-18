@@ -63,19 +63,68 @@ updateClock();
 setInterval(updateClock, 1000);
 
 // Devi Weather: reusable current, hourly and 7-day forecast loader.
+// A saved manual city wins over device location, so weather still works when
+// location permission is denied.
+function deviManualWeatherPlace(){
+  try{
+    const api = window.HeartbeatChat;
+    if(!api || typeof api.systemStatusJson !== "function") return null;
+    const status = JSON.parse(api.systemStatusJson() || "{}");
+    const weather = status.weather || {};
+    if(!weather.manualCity || !weather.manualLat || !weather.manualLon) return null;
+    const latitude = Number(weather.manualLat);
+    const longitude = Number(weather.manualLon);
+    if(!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+    return {name:weather.manualCity, latitude, longitude, manual:true};
+  }catch(error){
+    return null;
+  }
+}
+
+function deviLocationErrorMessage(error){
+  const code = error && error.code;
+  if(code === 1){
+    return "Location permission नहीं मिली। Settings → Weather & Location में permission दें, या manual city सेट करें।";
+  }
+  if(code === 2){
+    return "GPS / Location service बंद है। फोन की location चालू करें या manual city सेट करें।";
+  }
+  if(code === 3){
+    return "Location का जवाब नहीं मिला (timeout)। दोबारा कोशिश करें या manual city सेट करें।";
+  }
+  return "Location उपलब्ध नहीं हुई। Permission जाँचें या manual city सेट करें।";
+}
+
 window.DEVI_LOAD_WEATHER = async function(){
-  if(!navigator.geolocation) throw new Error("इस ब्राउज़र में लोकेशन सुविधा उपलब्ध नहीं");
+  const manual = deviManualWeatherPlace();
+  let lat;
+  let lon;
+  let locationLabel;
 
-  const position = await new Promise((resolve,reject)=>{
-    navigator.geolocation.getCurrentPosition(resolve,reject,{
-      enableHighAccuracy:false,
-      timeout:20000,
-      maximumAge:600000
-    });
-  });
+  if(manual){
+    lat = manual.latitude;
+    lon = manual.longitude;
+    locationLabel = "Manual city: " + manual.name;
+  }else{
+    if(!navigator.geolocation) throw new Error("इस ब्राउज़र में लोकेशन सुविधा उपलब्ध नहीं");
 
-  const lat = position.coords.latitude;
-  const lon = position.coords.longitude;
+    let position;
+    try{
+      position = await new Promise((resolve,reject)=>{
+        navigator.geolocation.getCurrentPosition(resolve,reject,{
+          enableHighAccuracy:false,
+          timeout:20000,
+          maximumAge:600000
+        });
+      });
+    }catch(error){
+      throw new Error(deviLocationErrorMessage(error));
+    }
+
+    lat = position.coords.latitude;
+    lon = position.coords.longitude;
+    locationLabel = "आपकी लोकेशन";
+  }
 
   const params = new URLSearchParams({
     latitude:String(lat),
@@ -106,9 +155,51 @@ window.DEVI_LOAD_WEATHER = async function(){
   }
 
   data.deviceLocation = {latitude:lat, longitude:lon};
+  data.locationLabel = locationLabel;
   data.updatedAt = new Date().toISOString();
   window.DEVI_WEATHER_DATA = data;
+  window.DEVI_WEATHER_LOCATION = {
+    label:locationLabel, latitude:lat, longitude:lon,
+    manual:!!manual
+  };
   return data;
+};
+
+window.DEVI_GEOCODE_CITY = async function(name){
+  const query = String(name || "").trim();
+  if(!query) throw new Error("City का नाम खाली है");
+
+  const url = "https://geocoding-api.open-meteo.com/v1/search?name="
+    + encodeURIComponent(query) + "&count=1&language=hi&format=json";
+  const response = await fetch(url);
+  if(!response.ok) throw new Error("Geocoding server error " + response.status);
+
+  const data = await response.json();
+  if(!data.results || !data.results.length){
+    throw new Error("यह city नहीं मिली: " + query);
+  }
+
+  const place = data.results[0];
+  return {
+    name:place.name,
+    country:place.country || place.admin1 || "",
+    latitude:place.latitude,
+    longitude:place.longitude
+  };
+};
+
+window.DEVI_TEST_WEATHER = async function(){
+  const url = "https://api.open-meteo.com/v1/forecast"
+    + "?latitude=26.9124&longitude=75.7873&current=temperature_2m&timezone=auto";
+  const response = await fetch(url);
+  if(!response.ok) throw new Error("HTTP " + response.status);
+
+  const data = await response.json();
+  if(!data.current || typeof data.current.temperature_2m !== "number"){
+    throw new Error("Unexpected response");
+  }
+  return "Open-Meteo जवाब दे रहा है (test point "
+    + Math.round(data.current.temperature_2m) + "°C)";
 };
 
 function deviWeatherCondition(code){
@@ -165,6 +256,7 @@ window.setInterval(updateWeather,15 * 60 * 1000);
 
 // Refresh clock and date when returning Home
 window.addEventListener("devi-home-restored", updateClock);
+window.addEventListener("devi-home-restored", updateWeather);
 
 // Full calendar with month and year navigation
 (function(){
@@ -239,6 +331,15 @@ window.addEventListener("devi-home-restored", updateClock);
   modal.hidden = false;
  }
  function closeCalendar(){ modal.hidden = true; }
+
+ // Hardware back closes the calendar overlay before leaving the page.
+ window.DEVI_CLOSE_OVERLAY = function(){
+  if(!modal.hidden){
+   closeCalendar();
+   return true;
+  }
+  return false;
+ };
 
  card.addEventListener("click", openCalendar);
  card.addEventListener("keydown", e=>{

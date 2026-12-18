@@ -1811,6 +1811,18 @@ body.devi-home-active #content > #deviHomeCapsule {
 }
 /* END DEVI HOME CAPSULE CONTROLS BOTH HOME-ONLY CAPSULES */
 
+/* Home navigation belongs to the Home interface only. Inner pages use their
+   own header/back/home controls and must not reserve space for the bottom nav. */
+body:not(.devi-home-active) .bottom-nav {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body:not(.devi-home-active) .app {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
 
 /* DEVI BOTTOM NAV HIDDEN ATTRIBUTE FIX */
 .bottom-nav[hidden] {
@@ -2004,3 +2016,369 @@ body.heartbeat-chat-only .bottom-nav[hidden] {
   box-shadow:3px 3px 7px #9aaaca66;font-size:16px;
 }
 .devi-voice-state.status-error{color:#a12727}
+
+
+/* ================================================================
+   DEVI MASTER UI: HOME-ONLY NAV + NESTED PAGE ARCHITECTURE
+   ================================================================ */
+
+/* The global header (gear + language) belongs to Home. Inner pages render
+   their own sticky header with Back, title and Home. */
+body:not(.devi-home-active) .app > header {
+  display: none !important;
+}
+
+/* Inner pages scroll as a normal document; no clipped content on small
+   screens and no leftover space reserved for the hidden Home buttons. */
+body.devi-inner-page {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+body.devi-inner-page .app {
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding-bottom: env(safe-area-inset-bottom);
+}
+body.devi-inner-page #content {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 6px 12px calc(18px + env(safe-area-inset-bottom));
+}
+
+/* Full-screen inner pages fill the viewport now that the global header is
+   gone instead of leaving an 82px strip at the bottom. */
+body.devi-inner-page .devi-scan-screen,
+body.devi-inner-page .devi-live-camera-screen,
+body.devi-inner-page .devi-chat-screen {
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+}
+
+/* Page header shared by every inner page (3D language). */
+.devi-page-header {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 2px 10px;
+  background: linear-gradient(180deg, #e9effc 72%, #e9effc00);
+}
+.devi-page-back,
+.devi-page-home {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #fff, #dce7ff);
+  box-shadow: 4px 4px 9px #9aaaca55, -3px -3px 8px #ffffffcc;
+  font-size: 18px;
+  font-weight: bold;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.devi-page-heading {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.devi-page-heading strong {
+  font-size: 18px;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.devi-page-heading small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #52658a;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.devi-page-scroll {
+  width: 100%;
+  min-width: 0;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  touch-action: pan-y;
+}
+
+/* 3D tile buttons: settings sections and nested actions. */
+.devi-tile-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 10px 0 14px;
+}
+.devi-tile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 13px 14px;
+  border: 0;
+  border-radius: 18px;
+  text-align: left;
+  background: linear-gradient(145deg, #ffffff, #e3ebff);
+  box-shadow: 6px 6px 13px #9baac555, -4px -4px 11px #ffffffdd;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.devi-tile-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  border-radius: 14px;
+  font-size: 21px;
+  background: linear-gradient(145deg, #f4f8ff, #cfdcf7);
+  box-shadow: inset 2px 2px 4px #ffffffcc, inset -2px -2px 4px #a9b8d466;
+}
+.devi-tile-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.devi-tile-text strong {
+  font-size: 14px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.devi-tile-text small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #54658a;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.devi-tile-arrow {
+  padding-left: 2px;
+  font-size: 22px;
+  color: #7d8db3;
+}
+.devi-tile:active,
+.devi-page-back:active,
+.devi-page-home:active,
+.devi-action-button:active,
+.devi-chip:active {
+  transform: translateY(1px) scale(.985);
+  box-shadow: 2px 2px 5px #9aaaca55, inset 1px 1px 3px #ffffffaa;
+}
+
+/* Compact status rows used by every settings page. */
+.devi-status-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px dashed #cfd9ec;
+  font-size: 12px;
+}
+.devi-status-row > span {
+  flex: 1;
+  min-width: 0;
+  color: #52658a;
+  font-weight: 600;
+}
+.devi-status-row > strong {
+  flex: 1.15;
+  min-width: 0;
+  margin: 0;
+  font-size: 12px;
+  text-align: right;
+}
+
+/* Shared action buttons and chips. */
+.devi-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.devi-action-button {
+  min-height: 42px;
+  padding: 9px 14px;
+  border: 0;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #fff, #dce7ff);
+  box-shadow: 4px 4px 9px #9aaaca55, -3px -3px 8px #ffffffcc;
+  font-size: 13px;
+  font-weight: bold;
+  transition: transform .12s ease, box-shadow .12s ease;
+}
+.devi-action-button.primary {
+  background: linear-gradient(145deg, #3d8bf0, #2364c9);
+  color: #fff;
+}
+.devi-action-button.danger {
+  background: linear-gradient(145deg, #ffd9d9, #f4b6b6);
+  color: #7c1414;
+}
+.devi-chip {
+  min-height: 38px;
+  padding: 7px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(145deg, #fff, #dce7ff);
+  box-shadow: 3px 3px 8px #9aaaca55;
+  font-size: 12px;
+  font-weight: bold;
+}
+.devi-chip.selected {
+  outline: 2px solid #2678db;
+  background: linear-gradient(145deg, #e7f1ff, #cfe0ff);
+}
+
+/* Settings cards keep one design language. */
+.devi-settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+.devi-settings-card {
+  padding: 14px;
+  border-radius: 18px;
+  background: linear-gradient(145deg, #fff, #e8efff);
+  box-shadow: 5px 5px 12px #9baac544, -4px -4px 10px #ffffffcc;
+}
+.devi-settings-card h3 {
+  margin: 2px 0 8px;
+  font-size: 15px;
+}
+.devi-settings-card > .devi-tile-list {
+  margin: 0;
+}
+.devi-settings-input {
+  display: block;
+  margin-top: 8px;
+}
+
+/* Permission rows. */
+.devi-permission-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 0;
+  border-bottom: 1px dashed #cfd9ec;
+}
+.devi-permission-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.devi-permission-row strong {
+  font-size: 13px;
+}
+.devi-permission-row small {
+  font-size: 11px;
+  font-weight: 600;
+  color: #54658a;
+}
+
+/* Tool registry rows. */
+.devi-tool-group-title {
+  margin: 14px 0 6px;
+  font-size: 13px;
+  color: #3b4d70;
+}
+.devi-tool-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: 15px;
+  background: linear-gradient(145deg, #fff, #e5edff);
+  box-shadow: 4px 4px 9px #9aaaca44;
+}
+.devi-tool-row.is-off {
+  opacity: .72;
+}
+.devi-tool-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.devi-tool-head strong {
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.devi-tool-head .devi-status-line {
+  flex: 1;
+  margin: 0;
+  font-size: 10px;
+  text-align: right;
+}
+.devi-tool-id {
+  font-size: 10px;
+  font-weight: 600;
+  color: #6b7a99;
+}
+.devi-tool-meta {
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #4c5f82;
+  overflow-wrap: anywhere;
+}
+.devi-tool-row .devi-feature-action {
+  align-self: flex-start;
+}
+.devi-tool-context {
+  margin-top: 10px;
+  font-size: 11px;
+}
+.devi-tool-context summary {
+  cursor: pointer;
+  font-weight: bold;
+  color: #33507f;
+}
+.devi-tool-context pre {
+  max-height: 260px;
+  margin-top: 6px;
+  padding: 8px;
+  overflow: auto;
+  border-radius: 10px;
+  background: #f4f7ff;
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 360px) {
+  .devi-tile {
+    padding: 11px 12px;
+    gap: 10px;
+  }
+  .devi-tile-icon {
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    font-size: 19px;
+  }
+  .devi-page-heading strong {
+    font-size: 16px;
+  }
+  .devi-page-heading small {
+    font-size: 10px;
+  }
+  .devi-status-row {
+    font-size: 11.5px;
+  }
+}

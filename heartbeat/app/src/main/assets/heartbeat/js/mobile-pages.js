@@ -23,15 +23,17 @@ function stopCamera(){
 function pageShell(title, description){
   content.innerHTML = `
     <div class="devi-mobile-page">
-      <div class="page-navigation">
-        <button class="page-nav-btn" id="mobilePageBack">← वापस</button>
-        <button class="page-nav-btn" id="mobilePageHome">⌂ Home</button>
+      <div class="devi-page-header">
+        <button type="button" class="devi-page-back" id="mobilePageBack"
+          aria-label="वापस">←</button>
+        <div class="devi-page-heading">
+          <strong>${title}</strong>
+          ${description ? `<small>${description}</small>` : ""}
+        </div>
+        <button type="button" class="devi-page-home" id="mobilePageHome"
+          aria-label="Home">⌂</button>
       </div>
-      <section class="card devi-mobile-card">
-        <h2>${title}</h2>
-        <p class="description">${description}</p>
-      </section>
-      <div id="deviMobilePageBody"></div>
+      <div class="devi-page-scroll" id="deviMobilePageBody"></div>
     </div>`;
   document.getElementById("mobilePageBack").onclick = window.goBack;
   document.getElementById("mobilePageHome").onclick = window.goHome;
@@ -197,14 +199,10 @@ function renderScan(){
 
         <canvas id="deviScanCanvas" class="devi-scan-canvas" hidden></canvas>
       </div>
-      <button type="button" class="devi-scan-live-entry" id="deviOpenLive">
-        <span>◉</span> Live AI से बात करें
-      </button>
     </div>`;
 
   document.getElementById("mobilePageBack").onclick = window.goBack;
   document.getElementById("mobilePageHome").onclick = window.goHome;
-  document.getElementById("deviOpenLive").onclick = renderLiveCamera;
 
   document.getElementById("deviCameraStart").onclick = startCamera;
 
@@ -302,7 +300,7 @@ function renderLiveCamera(){
 
   document.getElementById("deviLiveBack").onclick = ()=>{
     stopCamera();
-    renderScan();
+    window.goBack();
   };
 
   document.getElementById("deviCameraStart").onclick = startCamera;
@@ -349,7 +347,7 @@ function renderLiveCamera(){
 
   document.getElementById("deviLiveStop").onclick = ()=>{
     stopCamera();
-    renderScan();
+    window.goBack();
   };
 }
 
@@ -426,15 +424,83 @@ function renderMind(){
   refresh();
 }
 
+function deviSystemStatus(){
+  try{
+    const api = window.HeartbeatChat;
+    if(api && typeof api.systemStatusJson === "function"){
+      return JSON.parse(api.systemStatusJson() || "{}") || {};
+    }
+  }catch(error){}
+  return {};
+}
+
+function deviSetLine(id, text, ok){
+  const node = document.getElementById(id);
+  if(!node) return;
+  node.textContent = text;
+  node.className = "devi-status-line "
+    + (ok === true ? "status-connected"
+      : ok === false ? "status-error" : "status-pending");
+}
+
 function renderWeather(){
   stopCamera();
-  const body = pageShell("मौसम", "आपकी लोकेशन के अनुसार विस्तृत मौसम रिपोर्ट");
+  const body = pageShell("मौसम", "Location, permission और Open-Meteo");
+
   body.innerHTML = `
     <section class="devi-weather-page">
       <div class="devi-weather-toolbar">
         <span id="deviWeatherUpdated">मौसम की जानकारी प्राप्त की जा रही है...</span>
         <button type="button" id="deviWeatherRefresh">↻ Refresh</button>
       </div>
+
+      <section class="devi-settings-card">
+        <h3>Weather setup</h3>
+        <div class="devi-status-row">
+          <span>Location permission</span>
+          <strong id="deviWeatherPermission" class="devi-status-line">…</strong>
+        </div>
+        <div class="devi-status-row">
+          <span>GPS / Location API</span>
+          <strong id="deviWeatherGps" class="devi-status-line">…</strong>
+        </div>
+        <div class="devi-status-row">
+          <span>Location source</span>
+          <strong id="deviWeatherLocation" class="devi-status-line">…</strong>
+        </div>
+        <div class="devi-status-row">
+          <span>Weather provider</span>
+          <strong id="deviWeatherProvider" class="devi-status-line">Open-Meteo</strong>
+        </div>
+        <div class="devi-status-row">
+          <span>Last updated</span>
+          <strong id="deviWeatherLastUpdated" class="devi-status-line">…</strong>
+        </div>
+        <div class="devi-action-row">
+          <button type="button" id="deviWeatherPermissionBtn"
+            class="devi-action-button primary">📍 Permission माँगें</button>
+          <button type="button" id="deviWeatherSettingsBtn"
+            class="devi-action-button">App settings</button>
+          <button type="button" id="deviWeatherTest"
+            class="devi-action-button">🔍 Test connection</button>
+        </div>
+        <div class="devi-status-line" id="deviWeatherTestStatus"></div>
+      </section>
+
+      <section class="devi-settings-card">
+        <h3>Manual city</h3>
+        <p class="devi-small-note">Permission न मिले तो भी मौसम देखा जा सकता है।</p>
+        <input id="deviWeatherCityInput" class="devi-settings-input" type="text"
+          placeholder="जैसे: Jaipur" autocomplete="off">
+        <div class="devi-action-row">
+          <button type="button" id="deviWeatherCitySave"
+            class="devi-action-button primary">City सेट करें</button>
+          <button type="button" id="deviWeatherCityClear"
+            class="devi-action-button">City हटाएँ</button>
+        </div>
+        <div class="devi-status-line" id="deviWeatherCityStatus"></div>
+      </section>
+
       <section class="devi-weather-current">
         <div class="devi-weather-current-label">अभी का मौसम</div>
         <div class="devi-weather-temperature" id="deviWeatherTemp">--°</div>
@@ -470,16 +536,39 @@ function renderWeather(){
         Google पर मौसम देखें ↗
       </a>
       <p class="devi-weather-note">
-        पूर्वानुमान उपलब्ध मौसम डेटा पर आधारित है। लोकेशन अनुमति और इंटरनेट जरूरी हैं।
+        पूर्वानुमान उपलब्ध मौसम डेटा पर आधारित है। लोकेशन अनुमति या manual city
+        और इंटरनेट जरूरी हैं।
       </p>
     </section>`;
 
   const refresh = document.getElementById("deviWeatherRefresh");
   const status = document.getElementById("deviWeatherUpdated");
+  const cityInput = document.getElementById("deviWeatherCityInput");
+
+  function refreshSetup(){
+    const system = deviSystemStatus();
+    const permission = (system.permissions && system.permissions.location)
+      || "unknown";
+    deviSetLine("deviWeatherPermission", permission,
+      permission === "granted");
+    deviSetLine("deviWeatherGps",
+      navigator.geolocation ? "Available · device geolocation API"
+        : "Unavailable · API missing",
+      !!navigator.geolocation);
+
+    const manualCity = system.weather && system.weather.manualCity;
+    const last = window.DEVI_WEATHER_LOCATION;
+    const label = manualCity
+      ? "Manual · " + manualCity
+      : (last && last.label ? last.label : "Device location");
+    deviSetLine("deviWeatherLocation", label, !!manualCity || !!last);
+    if(cityInput && manualCity) cityInput.value = manualCity;
+  }
 
   async function load(){
     refresh.disabled = true;
     status.textContent = "मौसम अपडेट हो रहा है...";
+    refreshSetup();
     try{
       const data = await window.DEVI_LOAD_WEATHER();
       const cur = data.current;
@@ -541,24 +630,136 @@ function renderWeather(){
       </article>`);
       document.getElementById("deviWeatherWeek").innerHTML = weekItems.join("");
 
-      status.textContent = "अपडेट: " + new Date(data.updatedAt).toLocaleTimeString("hi-IN",{
+      const updated = new Date(data.updatedAt).toLocaleTimeString("hi-IN",{
         hour:"2-digit",minute:"2-digit"
       });
+      status.textContent = "अपडेट: " + updated;
+      deviSetLine("deviWeatherLastUpdated", updated, true);
+      deviSetLine("deviWeatherLocation",
+        data.locationLabel || "Location", true);
       document.getElementById("deviWeatherSource").textContent =
-        "स्रोत: Open-Meteo • समय क्षेत्र: " + (data.timezone || "स्थानीय");
+        "स्रोत: Open-Meteo • स्थान: " + (data.locationLabel || "Location")
+        + " • समय क्षेत्र: " + (data.timezone || "स्थानीय");
+      document.getElementById("deviWeatherCityStatus").textContent = "";
     }catch(error){
-      status.textContent = error.message || "मौसम डेटा उपलब्ध नहीं";
+      const message = error.message || "मौसम डेटा उपलब्ध नहीं";
+      status.textContent = message;
       document.getElementById("deviWeatherCondition").textContent =
         "मौसम लोड नहीं हो पाया";
       document.getElementById("deviWeatherWeek").innerHTML =
-        "<p>इंटरनेट और लोकेशन अनुमति जाँचें, फिर Refresh दबाएँ।</p>";
+        "<p>इंटरनेट और लोकेशन अनुमति जाँचें, manual city सेट करें, फिर Refresh दबाएँ।</p>";
+      deviSetLine("deviWeatherLastUpdated", "Failed", false);
     }finally{
       refresh.disabled = false;
+      refreshSetup();
     }
   }
 
   refresh.onclick = load;
-  load();
+
+  document.getElementById("deviWeatherPermissionBtn").onclick = ()=>{
+    const api = window.HeartbeatChat;
+    if(api && typeof api.requestAppPermission === "function"){
+      api.requestAppPermission("location");
+      deviSetLine("deviWeatherPermission", "Permission माँगी जा रही है…", null);
+      setTimeout(()=>{ refreshSetup(); load(); }, 1500);
+    }else{
+      deviSetLine("deviWeatherPermission",
+        "Android bridge उपलब्ध नहीं; browser permission जाँचें", false);
+    }
+  };
+
+  document.getElementById("deviWeatherSettingsBtn").onclick = ()=>{
+    const api = window.HeartbeatChat;
+    if(api && typeof api.openAppSettings === "function"){
+      api.openAppSettings("location");
+    }
+  };
+
+  document.getElementById("deviWeatherTest").onclick = async ()=>{
+    const node = document.getElementById("deviWeatherTestStatus");
+    node.className = "devi-status-line status-pending";
+    node.textContent = "Open-Meteo test चल रहा है…";
+    try{
+      const detail = await window.DEVI_TEST_WEATHER();
+      node.className = "devi-status-line status-connected";
+      node.textContent = "Success · " + detail;
+    }catch(error){
+      node.className = "devi-status-line status-error";
+      node.textContent = "Fail · " + (error.message || "network error");
+    }
+  };
+
+  document.getElementById("deviWeatherCitySave").onclick = async ()=>{
+    const name = cityInput.value.trim();
+    const node = document.getElementById("deviWeatherCityStatus");
+    if(!name){
+      node.className = "devi-status-line status-error";
+      node.textContent = "पहले city का नाम लिखें।";
+      return;
+    }
+    node.className = "devi-status-line status-pending";
+    node.textContent = "City ढूँढी जा रही है…";
+    try{
+      const place = await window.DEVI_GEOCODE_CITY(name);
+      const api = window.HeartbeatChat;
+      if(api && typeof api.setManualWeatherCity === "function"){
+        api.setManualWeatherCity(place.name,
+          String(place.latitude), String(place.longitude));
+      }
+      node.className = "devi-status-line status-connected";
+      node.textContent = "सेव: " + place.name
+        + (place.country ? " (" + place.country + ")" : "");
+      await load();
+    }catch(error){
+      node.className = "devi-status-line status-error";
+      node.textContent = error.message || "City नहीं मिली";
+    }
+  };
+
+  document.getElementById("deviWeatherCityClear").onclick = async ()=>{
+    const api = window.HeartbeatChat;
+    if(api && typeof api.setManualWeatherCity === "function"){
+      api.setManualWeatherCity("", "", "");
+    }
+    if(cityInput) cityInput.value = "";
+    const node = document.getElementById("deviWeatherCityStatus");
+    node.className = "devi-status-line status-pending";
+    node.textContent = "Manual city हटा दी गई; अब device location use होगी।";
+    await load();
+  };
+
+  refreshSetup();
+
+  // First time the Weather page opens without location permission: explain
+  // and request it once. Manual city stays available in the same page.
+  const setupStatus = deviSystemStatus();
+  const locationGranted = setupStatus.permissions
+    && setupStatus.permissions.location === "granted";
+  const hasManualCity = setupStatus.weather
+    && setupStatus.weather.manualCity;
+  let permissionAskedBefore = false;
+  try{
+    permissionAskedBefore =
+      localStorage.getItem("devi-weather-permission-asked") === "1";
+  }catch(error){}
+
+  if(locationGranted || hasManualCity){
+    load();
+  }else if(!permissionAskedBefore){
+    try{
+      localStorage.setItem("devi-weather-permission-asked", "1");
+    }catch(error){}
+    deviSetLine("deviWeatherPermission",
+      "पहली बार permission माँगी जा रही है — मौसम के लिए location चाहिए",
+      null);
+    setTimeout(()=>{
+      const button = document.getElementById("deviWeatherPermissionBtn");
+      if(button) button.click();
+    }, 700);
+  }else{
+    load();
+  }
 }
 
 function renderPendingFeature(name){
@@ -675,6 +876,7 @@ window.DEVI_OPEN_SPECIAL_PAGE = function(name){
   if(name === "Voice"){ renderVoice(); return true; }
   if(name === "Scan"){ renderScan(); return true; }
   if(name === "Mind" || name === "Yaadein"){ renderMind(); return true; }
+  if(name === "Live"){ renderLiveCamera(); return true; }
   if(name === "Settings" && window.DEVI_RENDER_SETTINGS){
     window.DEVI_RENDER_SETTINGS();
     return true;

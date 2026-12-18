@@ -220,7 +220,19 @@ public class MainActivity extends ComponentActivity {
             new OnBackPressedCallback(true) {
                 @Override
                 public void handleOnBackPressed() {
-                    finish();
+                    // In-app navigation owns the first back press. Only when the
+                    // WebView has no inner page left do we leave the app.
+                    if (heartbeatWebView == null) {
+                        finish();
+                        return;
+                    }
+                    heartbeatWebView.evaluateJavascript(
+                        "(window.deviHandleBack ? window.deviHandleBack() : false)",
+                        value -> {
+                            boolean handled = value != null
+                                && value.contains("true");
+                            if (!handled) finish();
+                        });
                 }
             }
         );
@@ -316,12 +328,33 @@ public class MainActivity extends ComponentActivity {
                     systemPrompt += "\n\nUser's approximate device location: " + location
                         + ". Use it only when the question needs location context.";
                 }
+                systemPrompt += "\n\n"
+                    + DeviToolRegistry.aiContext(
+                        DeviToolRegistry.build(toolEnvironment()));
 
                 String answer = providerManager.generate(
                     key, model,
                     systemPrompt, question, null
                 );
                 geminiConnectionVerified = true;
+
+                // A tool request is verified against the live registry before
+                // anything runs. The protocol line never reaches the user.
+                DeviToolRegistry.ToolCall toolCall =
+                    DeviToolRegistry.parseToolCall(answer);
+                if (toolCall != null) {
+                    String result = executeToolAction(
+                        toolCall.toolId, toolCall.action, toolCall.params);
+                    String visible = DeviToolRegistry.stripToolCall(answer);
+                    if (visible.isEmpty()) visible = "ठीक है।";
+                    answer = visible + "\n\n" + (result.startsWith("सफल")
+                        ? "✅ " : "⚠️ ") + result;
+                } else if (answer != null
+                        && answer.contains(DeviToolRegistry.PROTOCOL_MARKER)) {
+                    // Malformed call: hide the protocol text instead of
+                    // showing JSON to the user.
+                    answer = DeviToolRegistry.stripToolCall(answer);
+                }
 
                 JSONObject payload = new JSONObject()
                     .put("ok", true)
@@ -649,6 +682,104 @@ public class MainActivity extends ComponentActivity {
         }
 
         @android.webkit.JavascriptInterface
+        public String toolRegistryJson() {
+            try {
+                DeviToolRegistry.Environment env = toolEnvironment();
+                java.util.List<DeviToolRegistry.Tool> tools =
+                    DeviToolRegistry.build(env);
+                return new JSONObject()
+                    .put("type", "tools")
+                    .put("tools", DeviToolRegistry.toJson(tools))
+                    .put("context", DeviToolRegistry.aiContext(tools))
+                    .toString();
+            } catch (Exception error) {
+                return "{\"type\":\"tools\",\"tools\":[],\"error\":"
+                    + JSONObject.quote(geminiErrorMessage(error)) + "}";
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public String systemStatusJson() {
+            return buildSystemStatusJson();
+        }
+
+        @android.webkit.JavascriptInterface
+        public void runToolAction(String toolId, String action, String paramsJson) {
+            apiCheckExecutor.execute(() -> {
+                JSONObject params = new JSONObject();
+                try {
+                    if (paramsJson != null && !paramsJson.trim().isEmpty()) {
+                        params = new JSONObject(paramsJson);
+                    }
+                } catch (Exception ignored) { }
+
+                String result = executeToolAction(toolId, action, params);
+                try {
+                    JSONObject payload = new JSONObject()
+                        .put("type", "toolResult")
+                        .put("tool", toolId == null ? "" : toolId)
+                        .put("action", action == null ? "" : action)
+                        .put("result", result)
+                        .put("ok", result.startsWith("सफल"));
+                    heartbeatEvaluate("window.deviToolResult && window.deviToolResult("
+                        + JSONObject.quote(payload.toString()) + ")");
+                } catch (Exception ignored) { }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void requestBatteryExemption() {
+            runOnUiThread(MainActivity.this::requestBatteryExemptionInternal);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void openAppSettings(String which) {
+            runOnUiThread(() -> openAppSettingsInternal(which));
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setManualWeatherCity(String name, String lat, String lon) {
+            String city = name == null ? "" : name.trim();
+            if (city.isEmpty()) {
+                prefs.edit()
+                    .remove("weather_manual_city")
+                    .remove("weather_manual_lat")
+                    .remove("weather_manual_lon")
+                    .apply();
+                sendGeminiState("Manual weather city हटाई गई।");
+                return;
+            }
+            double latitude;
+            double longitude;
+            try {
+                latitude = Double.parseDouble(lat);
+                longitude = Double.parseDouble(lon);
+            } catch (Exception error) {
+                sendGeminiMessage("Manual city के coordinates गलत हैं।", true);
+                return;
+            }
+            prefs.edit()
+                .putString("weather_manual_city", city)
+                .putString("weather_manual_lat", String.valueOf(latitude))
+                .putString("weather_manual_lon", String.valueOf(longitude))
+                .apply();
+            sendGeminiState("Manual weather city सेव हुई: " + city);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void clearLocalChatHistory() {
+            apiCheckExecutor.execute(() -> {
+                try {
+                    memoryDb.clearChatHistory();
+                    sendGeminiState("Local chat history साफ हो गई।");
+                } catch (Exception error) {
+                    sendGeminiMessage("Chat history साफ नहीं हो पाई: "
+                        + geminiErrorMessage(error), true);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
         public void requestAppPermission(String permission) {
             final String which = permission == null
                 ? "" : permission.trim().toLowerCase(Locale.ROOT);
@@ -686,6 +817,352 @@ public class MainActivity extends ComponentActivity {
         return message == null || message.trim().isEmpty()
             ? (e == null ? "Unknown error" : e.getClass().getSimpleName())
             : message;
+    }
+
+    /* ---------- DEVI TOOL REGISTRY / DEVICE STATUS ---------- */
+
+    private DeviToolRegistry.Environment toolEnvironment() {
+        DeviToolRegistry.Environment env = new DeviToolRegistry.Environment();
+        env.geminiKeySaved = !savedGeminiKey().isEmpty();
+        env.geminiVerified = geminiConnectionVerified;
+        env.microphoneGranted = micPermissionGranted();
+        env.cameraGranted = cameraPermissionGranted();
+        env.locationGranted = hasLocationPermission();
+        env.notificationPermissionGranted = notificationsPermissionGranted();
+        env.notificationAccess = notificationListenerAccessGranted();
+        env.batteryUnrestricted = batteryUnrestricted();
+        env.wakeWordEnabled = prefs.getBoolean("wake_word_enabled", false);
+        env.androidTtsAvailable = true;
+        env.manualWeatherCity =
+            !prefs.getString("weather_manual_city", "").isEmpty();
+        env.internetAvailable = internetAvailable();
+        // Gemini chat attachments are still picker-only in this build.
+        env.attachmentUploadSupported = false;
+        return env;
+    }
+
+    private boolean batteryUnrestricted() {
+        try {
+            android.os.PowerManager manager =
+                (android.os.PowerManager) getSystemService(POWER_SERVICE);
+            return manager != null
+                && manager.isIgnoringBatteryOptimizations(getPackageName());
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private boolean notificationListenerAccessGranted() {
+        try {
+            String enabled = android.provider.Settings.Secure.getString(
+                getContentResolver(),
+                "enabled_notification_listeners");
+            return enabled != null && enabled.contains(getPackageName());
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private boolean internetAvailable() {
+        try {
+            android.net.ConnectivityManager manager =
+                (android.net.ConnectivityManager) getSystemService(
+                    CONNECTIVITY_SERVICE);
+            if (manager == null) return false;
+            android.net.Network network = manager.getActiveNetwork();
+            if (network == null) return false;
+            android.net.NetworkCapabilities capabilities =
+                manager.getNetworkCapabilities(network);
+            return capabilities != null && capabilities.hasCapability(
+                android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private void requestBatteryExemptionInternal() {
+        try {
+            Intent intent = new Intent(
+                android.provider.Settings
+                    .ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception error) {
+            openAppSettingsInternal("app");
+        }
+    }
+
+    private void openAppSettingsInternal(String which) {
+        String target = which == null ? "" : which.trim().toLowerCase(Locale.ROOT);
+        if (target.equals("notification")) {
+            openNotificationSettings();
+            return;
+        }
+        try {
+            Intent intent = new Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception error) {
+            Toast.makeText(this, "App settings नहीं खुलीं।",
+                Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private String buildSystemStatusJson() {
+        try {
+            DeviToolRegistry.Environment env = toolEnvironment();
+            java.util.List<DeviToolRegistry.Tool> tools =
+                DeviToolRegistry.build(env);
+            int available = 0;
+            for (DeviToolRegistry.Tool tool : tools) {
+                if (tool.available) available++;
+            }
+
+            int chatCount = 0;
+            int memoryCount = 0;
+            try { chatCount = memoryDb.getChatCount(); } catch (Exception ignored) { }
+            try { memoryCount = memoryDb.getMemoryCount(); } catch (Exception ignored) { }
+
+            JSONObject battery = new JSONObject()
+                .put("unrestricted", env.batteryUnrestricted)
+                .put("status", env.batteryUnrestricted
+                    ? "Available · unrestricted"
+                    : "Available · exemption pending");
+
+            JSONObject notifications = new JSONObject()
+                .put("permission", env.notificationPermissionGranted)
+                .put("listenerAccess", env.notificationAccess);
+
+            JSONObject memory = new JSONObject()
+                .put("chatCount", chatCount)
+                .put("memoryCount", memoryCount);
+
+            JSONObject weather = new JSONObject()
+                .put("provider", "Open-Meteo")
+                .put("providerConfigured", true)
+                .put("manualCity", prefs.getString("weather_manual_city", ""))
+                .put("manualLat", prefs.getString("weather_manual_lat", ""))
+                .put("manualLon", prefs.getString("weather_manual_lon", ""));
+
+            return new JSONObject()
+                .put("type", "system")
+                .put("battery", battery)
+                .put("notifications", notifications)
+                .put("memory", memory)
+                .put("weather", weather)
+                .put("toolsTotal", tools.size())
+                .put("toolsAvailable", available)
+                .put("internet", env.internetAvailable)
+                .put("appVersion", "3.6-gemini")
+                .put("permissions", new JSONObject()
+                    .put("microphone", env.microphoneGranted
+                        ? "granted" : "denied")
+                    .put("camera", env.cameraGranted ? "granted" : "denied")
+                    .put("location", env.locationGranted
+                        ? "granted" : "denied")
+                    .put("notifications", env.notificationPermissionGranted
+                        ? "granted" : "denied"))
+                .toString();
+        } catch (Exception error) {
+            return "{\"type\":\"system\",\"error\":"
+                + JSONObject.quote(geminiErrorMessage(error)) + "}";
+        }
+    }
+
+    /**
+     * Executes a registry tool action. Every call re-checks the registry,
+     * availability and permissions; unknown or unavailable actions are
+     * refused instead of being reported as success.
+     */
+    private String executeToolAction(String toolId, String action,
+                                     JSONObject params) {
+        String id = toolId == null ? "" : toolId.trim();
+        String act = action == null ? "" : action.trim();
+        JSONObject values = params == null ? new JSONObject() : params;
+
+        DeviToolRegistry.Tool tool = DeviToolRegistry.find(
+            DeviToolRegistry.build(toolEnvironment()), id);
+        if (tool == null) {
+            return "असफल: tool registry में नहीं मिला (" + id + ")";
+        }
+        if (!tool.available) {
+            return "असफल: " + tool.name + " अभी उपलब्ध नहीं है — " + tool.status;
+        }
+        if (!tool.actions.contains(act)) {
+            return "असफल: " + id + " के लिए '" + act
+                + "' action registered नहीं है";
+        }
+        if (tool.consentRequired && !values.optBoolean("consent", false)) {
+            return "CONSENT_REQUIRED: " + tool.name
+                + " के लिए user की अनुमति जरूरी है; संबंधित page खोलकर बटन दबाएँ।";
+        }
+
+        try {
+            switch (id + ":" + act) {
+                case "ui.navigation:open_page": {
+                    String page = values.optString("page", "").trim();
+                    java.util.List<String> allowed = java.util.Arrays.asList(
+                        "Home", "Chat", "Voice", "Scan", "Mind", "Live",
+                        "Weather", "Settings");
+                    if (!allowed.contains(page)) {
+                        return "असफल: page '" + page + "' registered नहीं है";
+                    }
+                    heartbeatEvaluate("window.openPage && window.openPage("
+                        + JSONObject.quote(page) + ")");
+                    return "सफल: page खोला गया — " + page;
+                }
+                case "camera.scan:open_scanner": {
+                    heartbeatEvaluate("window.openPage && window.openPage('Scan')");
+                    return "सफल: Scan page खोला गया (capture user tap से होगा)";
+                }
+                case "voice.live:start_live": {
+                    runOnUiThread(() -> {
+                        if (!voiceLive) toggleVoiceLive();
+                    });
+                    return "सफल: Live Voice शुरू करने का अनुरोध भेजा गया";
+                }
+                case "voice.live:stop_live": {
+                    runOnUiThread(() -> {
+                        if (voiceLive) toggleVoiceLive();
+                    });
+                    return "सफल: Live Voice बंद करने का अनुरोध भेजा गया";
+                }
+                case "calendar.local:open_calendar": {
+                    heartbeatEvaluate("(function(){var c=document.getElementById('calendarCard');"
+                        + "if(c){c.click();return true;}return false;})()");
+                    return "सफल: calendar खोला गया";
+                }
+                case "weather.forecast:open_weather": {
+                    heartbeatEvaluate("window.openPage && window.openPage('Weather')");
+                    return "सफल: Weather page खोला गया; Open-Meteo डेटा load हो रहा है";
+                }
+                case "memory.local:open_mind": {
+                    heartbeatEvaluate("window.openPage && window.openPage('Mind')");
+                    return "सफल: Mind / Memory page खोला गया";
+                }
+                case "memory.local:save_memory": {
+                    String text = values.optString("text", "").trim();
+                    if (text.isEmpty()) return "असफल: memory text खाली है";
+                    memoryDb.remember(text, "ai", 5, false);
+                    return "सफल: memory सेव हो गई";
+                }
+                case "memory.local:list_memory": {
+                    return "सफल: " + memoryDb.getMemoryCount()
+                        + " native memories, " + memoryDb.getChatCount()
+                        + " chat messages सेव हैं";
+                }
+                case "memory.local:clear_chat_history": {
+                    memoryDb.clearChatHistory();
+                    return "सफल: local chat history साफ हो गई";
+                }
+                case "voice.gemini_tts:speak": {
+                    String text = values.optString("text", "").trim();
+                    if (text.isEmpty()) return "असफल: speak के लिए text खाली है";
+                    final String speech = text;
+                    runOnUiThread(() -> speakAnswer(
+                        speech, heartbeatChatRequestIds.incrementAndGet()));
+                    return "सफल: Gemini Natural Voice playback शुरू किया गया";
+                }
+                case "voice.gemini_tts:preview": {
+                    String voice = values.optString("voice",
+                        selectedGeminiVoice());
+                    final String voiceId = voice;
+                    runOnUiThread(() -> previewGeminiVoiceOnDevice(voiceId));
+                    return "सफल: voice preview शुरू किया गया";
+                }
+                case "voice.gemini_tts:pause": {
+                    runOnUiThread(this::pauseGeminiAnswerPlayback);
+                    return "सफल: playback pause किया गया";
+                }
+                case "voice.gemini_tts:resume": {
+                    runOnUiThread(this::resumeGeminiAnswerPlayback);
+                    return "सफल: playback resume किया गया";
+                }
+                case "voice.gemini_tts:stop": {
+                    runOnUiThread(this::stopGeminiAnswerPlayback);
+                    return "सफल: playback बंद किया गया";
+                }
+                case "voice.android_tts:speak": {
+                    String text = values.optString("text", "").trim();
+                    if (text.isEmpty()) return "असफल: speak के लिए text खाली है";
+                    if (!prefs.getBoolean("android_tts_fallback", false)) {
+                        return "असफल: Android TTS fallback OFF है; Settings → Voice में ON करें";
+                    }
+                    final String speech = text;
+                    runOnUiThread(() -> speakWithAndroidTts(
+                        speech, heartbeatChatRequestIds.incrementAndGet()));
+                    return "सफल: Android TTS playback शुरू किया गया";
+                }
+                case "voice.android_tts:stop": {
+                    runOnUiThread(() -> {
+                        if (tts != null) tts.stop();
+                    });
+                    return "सफल: Android TTS बंद किया गया";
+                }
+                case "ai.model_catalog:list_models": {
+                    java.util.List<GeminiModelCatalog.Model> models =
+                        discoveredTextModels;
+                    if (models == null || models.isEmpty()) {
+                        return "असफल: model सूची अभी load नहीं है; Models refresh करें";
+                    }
+                    StringBuilder names = new StringBuilder();
+                    for (GeminiModelCatalog.Model model : models) {
+                        if (names.length() > 0) names.append(", ");
+                        names.append(model.id);
+                    }
+                    return "सफल: " + models.size() + " text models — " + names;
+                }
+                case "ai.model_catalog:select_model": {
+                    String model = DeviGeminiClient.normalizeModel(
+                        values.optString("model", ""));
+                    java.util.List<GeminiModelCatalog.Model> models =
+                        discoveredTextModels;
+                    boolean found = false;
+                    if (models != null) {
+                        for (GeminiModelCatalog.Model item : models) {
+                            if (item.id.equals(model)) found = true;
+                        }
+                    }
+                    if (!found) {
+                        return "असफल: '" + model + "' loaded model सूची में नहीं है";
+                    }
+                    prefs.edit().putString("gemini_model", model).apply();
+                    geminiConnectionVerified = false;
+                    sendGeminiState("Model चुना गया: " + model);
+                    return "सफल: model चुना गया — " + model;
+                }
+                case "battery.optimization:status": {
+                    return batteryUnrestricted()
+                        ? "सफल: battery optimization unrestricted है"
+                        : "सफल: battery exemption अभी नहीं है";
+                }
+                case "battery.optimization:request_exemption": {
+                    runOnUiThread(this::requestBatteryExemptionInternal);
+                    return "सफल: system battery dialog खोला गया; user approval जरूरी है";
+                }
+                case "notifications.access:status": {
+                    return "सफल: permission "
+                        + (notificationsPermissionGranted() ? "granted" : "denied")
+                        + ", listener access "
+                        + (notificationListenerAccessGranted()
+                            ? "granted" : "denied");
+                }
+                case "notifications.access:open_settings": {
+                    runOnUiThread(this::openNotificationSettings);
+                    return "सफल: notification settings खोली गईं";
+                }
+                case "wakeword.hindi:status": {
+                    return "सफल: wake word "
+                        + (prefs.getBoolean("wake_word_enabled", false)
+                            ? "enabled" : "disabled");
+                }
+                default:
+                    return "असफल: इस action का executor इस build में नहीं है";
+            }
+        } catch (Exception error) {
+            return "असफल: " + geminiErrorMessage(error);
+        }
     }
 
     private void openNotificationSettings() {
@@ -776,6 +1253,31 @@ public class MainActivity extends ComponentActivity {
         data.put("autoVoice", prefs.getBoolean("auto_voice_enabled", true));
         data.put("androidTtsFallback",
             prefs.getBoolean("android_tts_fallback", false));
+
+        java.util.List<DeviToolRegistry.Tool> registryTools =
+            DeviToolRegistry.build(toolEnvironment());
+        int availableTools = 0;
+        for (DeviToolRegistry.Tool tool : registryTools) {
+            if (tool.available) availableTools++;
+        }
+        data.put("tools", DeviToolRegistry.toJson(registryTools));
+        data.put("toolContext", DeviToolRegistry.aiContext(registryTools));
+        data.put("toolsTotal", registryTools.size());
+        data.put("toolsAvailable", availableTools);
+        data.put("battery", new JSONObject()
+            .put("unrestricted", batteryUnrestricted())
+            .put("status", batteryUnrestricted()
+                ? "Available · unrestricted"
+                : "Available · exemption pending"));
+        data.put("notifications", new JSONObject()
+            .put("permission", notificationsPermissionGranted())
+            .put("listenerAccess", notificationListenerAccessGranted()));
+        data.put("weather", new JSONObject()
+            .put("provider", "Open-Meteo")
+            .put("manualCity", prefs.getString("weather_manual_city", ""))
+            .put("manualLat", prefs.getString("weather_manual_lat", ""))
+            .put("manualLon", prefs.getString("weather_manual_lon", "")));
+        data.put("internet", internetAvailable());
 
         JSONArray features = new JSONArray();
         features.put(featureJson("Chat (WebView)", geminiApiStatusText(), "chat"));
