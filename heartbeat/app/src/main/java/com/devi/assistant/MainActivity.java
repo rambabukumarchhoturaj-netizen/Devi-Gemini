@@ -103,6 +103,7 @@ public class MainActivity extends ComponentActivity {
     private EditText openRouterModelInput, geminiModelInput, groqModelInput;
     private LinearLayout openRouterSettingsSection, geminiSettingsSection, groqSettingsSection;
     private android.widget.CheckBox fallbackEnabledCheckBox, ttsAutoReadCheckBox;
+    private DeviThemePalette themePalette;
     private DeviSecretStore secretStore;
     private DeviApiProviderManager providerManager;
 
