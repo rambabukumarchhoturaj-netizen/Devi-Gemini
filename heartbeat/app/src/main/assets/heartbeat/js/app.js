@@ -396,3 +396,50 @@ window.deviChatResult = function(id, stdout, stderr, exitCode, errorCode, errorM
 
 document.getElementById("sendBtn").onclick = sendMessage;
 window.sendMessage = sendMessage;
+
+window.deviVoicePlaybackEvent = function(payload){
+ let data;
+ try{ data = typeof payload === "string" ? JSON.parse(payload) : payload; }
+ catch(error){ return; }
+
+ const bar = document.getElementById("deviVoiceBar");
+ const label = document.getElementById("deviVoiceState");
+ const toggle = document.getElementById("deviVoicePlayPause");
+ if(!bar || !label || !toggle) return;
+
+ bar.hidden = false;
+ label.textContent = data.detail || data.state || "Gemini Voice";
+ label.className = "devi-voice-state "
+   + (data.state === "error" ? "status-error" : "");
+
+ if(data.state === "paused"){
+   toggle.textContent = "▶";
+   toggle.dataset.action = "resume";
+   toggle.setAttribute("aria-label", "Resume voice");
+ }else if(data.state === "playing" || data.state === "generating"){
+   toggle.textContent = "⏸";
+   toggle.dataset.action = "pause";
+   toggle.setAttribute("aria-label", "Pause voice");
+ }else if(data.state === "error"){
+   toggle.textContent = "↻";
+   toggle.dataset.action = "replay";
+   toggle.setAttribute("aria-label", "Retry voice");
+ }else{
+   toggle.textContent = "▶";
+   toggle.dataset.action = "replay";
+   toggle.setAttribute("aria-label", "Play voice");
+ }
+};
+
+function voiceControl(action){
+ if(window.HeartbeatChat
+    && typeof window.HeartbeatChat.controlVoicePlayback === "function"){
+   window.HeartbeatChat.controlVoicePlayback(action);
+ }
+}
+
+document.getElementById("deviVoicePlayPause").onclick = event=>{
+ voiceControl(event.currentTarget.dataset.action || "pause");
+};
+
+document.getElementById("deviVoiceStop").onclick = ()=> voiceControl("stop");

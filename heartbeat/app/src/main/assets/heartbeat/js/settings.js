@@ -7,6 +7,8 @@
  let lastVoices = [];
  let selectedVoice = "";
  let voiceLanguage = "";
+ let autoVoice = true;
+ let androidTtsFallback = false;
 
  function el(id){ return document.getElementById(id); }
 
@@ -237,6 +239,17 @@
 
    lastVoices = data.voices || [];
    selectedVoice = data.selectedVoice || selectedVoice || "";
+   autoVoice = data.autoVoice !== false;
+   androidTtsFallback = data.androidTtsFallback === true;
+   const autoButton = el("autoVoiceToggle");
+   if(autoButton) {
+     autoButton.textContent = "Auto Voice: " + (autoVoice ? "ON" : "OFF");
+   }
+   const fallbackButton = el("androidTtsFallbackToggle");
+   if(fallbackButton) {
+     fallbackButton.textContent =
+       "Android TTS fallback: " + (androidTtsFallback ? "ON" : "OFF");
+   }
    const voiceList = el("geminiVoices");
    if(voiceList) voiceList.dataset.source = data.voiceSource || "documented";
    renderModels(data.models, data.model);
@@ -326,6 +339,10 @@
         </div>
         <div class="devi-status-line" id="geminiVoiceTestStatus"></div>
         <p class="description">TTS input language अपने आप detect होती है; भाषा filter voice metadata के लिए है।</p>
+        <div class="quick-actions">
+          <button type="button" id="autoVoiceToggle">Auto Voice: ON</button>
+          <button type="button" id="androidTtsFallbackToggle">Android TTS fallback: OFF</button>
+        </div>
         <button type="button" id="geminiSaveAll">💾 Save Settings</button>
       </section>
 
@@ -408,6 +425,14 @@
    });
 
    el("featuresRefresh").onclick = requestState;
+
+   el("autoVoiceToggle").onclick = ()=>{
+     bridgeCall("setAutoVoiceEnabled", !autoVoice);
+   };
+
+   el("androidTtsFallbackToggle").onclick = ()=>{
+     bridgeCall("setAndroidTtsFallbackEnabled", !androidTtsFallback);
+   };
 
    el("geminiSaveAll").onclick = ()=>{
      const input = el("geminiKeyInput");

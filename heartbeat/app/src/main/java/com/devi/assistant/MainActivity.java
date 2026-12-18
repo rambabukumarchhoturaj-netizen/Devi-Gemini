@@ -93,6 +93,14 @@ public class MainActivity extends ComponentActivity {
     private volatile boolean geminiTtsVerified = false;
     private MediaPlayer geminiAnswerPlayer;
     private File geminiAnswerFile;
+    private final java.util.ArrayList<File> geminiAnswerFiles =
+        new java.util.ArrayList<>();
+    private int geminiAnswerIndex = 0;
+    private boolean geminiAnswerPaused = false;
+    private int geminiAnswerGeneration = 0;
+    private boolean geminiAnswerGenerating = false;
+    private String lastGeminiSpeechText = "";
+    private int lastGeminiSpeechSession = -1;
 
     private final java.util.HashMap<View, float[]> normalActionPositions =
         new java.util.HashMap<>();
@@ -329,6 +337,10 @@ public class MainActivity extends ComponentActivity {
                     memoryDb.saveChat("आप", question, currentConversationId);
                     memoryDb.saveChat("Devi", answer, currentConversationId);
                 } catch (Exception ignored) { }
+
+                if (prefs.getBoolean("auto_voice_enabled", true)) {
+                    runOnUiThread(() -> speakAnswer(answer, requestId));
+                }
             } catch (Exception e) {
                 String message = e.getMessage() == null
                     ? "Gemini request असफल" : e.getMessage();
@@ -606,6 +618,37 @@ public class MainActivity extends ComponentActivity {
         }
 
         @android.webkit.JavascriptInterface
+        public void controlVoicePlayback(String action) {
+            final String value = action == null
+                ? "" : action.trim().toLowerCase(Locale.ROOT);
+            runOnUiThread(() -> {
+                if (value.equals("pause")) {
+                    pauseGeminiAnswerPlayback();
+                } else if (value.equals("resume") || value.equals("play")) {
+                    resumeGeminiAnswerPlayback();
+                } else if (value.equals("stop")) {
+                    stopGeminiAnswerPlayback();
+                } else if (value.equals("replay")) {
+                    replayGeminiSpeech();
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setAutoVoiceEnabled(boolean enabled) {
+            prefs.edit().putBoolean("auto_voice_enabled", enabled).apply();
+            sendGeminiState(enabled ? "Auto Voice ON" : "Auto Voice OFF");
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setAndroidTtsFallbackEnabled(boolean enabled) {
+            prefs.edit().putBoolean("android_tts_fallback", enabled).apply();
+            sendGeminiState(enabled
+                ? "Android TTS fallback ON"
+                : "Android TTS fallback OFF");
+        }
+
+        @android.webkit.JavascriptInterface
         public void requestAppPermission(String permission) {
             final String which = permission == null
                 ? "" : permission.trim().toLowerCase(Locale.ROOT);
@@ -730,6 +773,9 @@ public class MainActivity extends ComponentActivity {
         data.put("voiceSource", liveVoices ? "live" : "documented");
         data.put("selectedVoice", prefs.getString("gemini_tts_voice", ""));
         data.put("voiceStatus", geminiTtsStatusText());
+        data.put("autoVoice", prefs.getBoolean("auto_voice_enabled", true));
+        data.put("androidTtsFallback",
+            prefs.getBoolean("android_tts_fallback", false));
 
         JSONArray features = new JSONArray();
         features.put(featureJson("Chat (WebView)", geminiApiStatusText(), "chat"));
@@ -1157,7 +1203,7 @@ public class MainActivity extends ComponentActivity {
                 speechRecognizer = null;
             }
             if (tts != null) tts.stop();
-            stopGeminiAnswerPlayback();
+            clearGeminiAnswerPlayback();
             status.setText("Voice Live बंद है।");
             return;
         }
@@ -1452,7 +1498,7 @@ public class MainActivity extends ComponentActivity {
                         !requestWasVoiceLive ||
                         (voiceLive && requestVoiceSessionId == voiceSessionId);
 
-                    boolean autoRead = prefs.getBoolean("tts_auto_read", false);
+                    boolean autoRead = prefs.getBoolean("auto_voice_enabled", true);
                     if (requestSessionStillCurrent && (requestWasVoiceLive || autoRead)) {
                         String spokenAnswer = finalSpokenAnswer;
                         voiceMind.saveVoiceContext("last_delivery_at",
@@ -1919,34 +1965,210 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void speakAnswer(String text, int sessionId) {
-        final String voice = prefs.getString("gemini_tts_voice", "");
-        final String key = savedGeminiKey();
+        if (text == null || text.trim().isEmpty()) return;
+        final String clean = text.trim();
 
-        if (!voice.isEmpty() && !key.isEmpty()) {
-            status.setText("Gemini Natural Voice तैयार हो रही है...");
-            apiCheckExecutor.execute(() -> {
+        if (clean.equals(lastGeminiSpeechText)) {
+            if (geminiAnswerGenerating) return;
+            if (!geminiAnswerFiles.isEmpty()) {
+                replayGeminiSpeech();
+                return;
+            }
+        }
+
+        clearGeminiAnswerPlayback();
+        final int token = geminiAnswerGeneration;
+        lastGeminiSpeechText = clean;
+        lastGeminiSpeechSession = sessionId;
+
+        if (!geminiVoiceReady()) {
+            handleGeminiVoiceFailure(clean, sessionId,
+                "Gemini Natural Voice configured नहीं है। Settings में voice चुनें।");
+            return;
+        }
+
+        final java.util.List<String> chunks =
+            GeminiSpeechChunker.split(clean, 900);
+        if (chunks.isEmpty()) return;
+
+        sendVoicePlaybackEvent("generating",
+            chunks.size() + " audio भाग तैयार हो रहे हैं…");
+        geminiAnswerGenerating = true;
+
+        apiCheckExecutor.execute(() -> {
+            for (int i = 0; i < chunks.size(); i++) {
+                if (token != geminiAnswerGeneration) return;
                 try {
-                    JSONObject audio =
-                        providerManager.generateTts(key, text, voice);
+                    JSONObject audio = providerManager.generateTts(
+                        savedGeminiKey(), chunks.get(i), selectedGeminiVoice());
                     byte[] bytes = Base64.decode(
                         audio.getString("data"), Base64.DEFAULT);
                     File file = writeGeminiAudioFile(bytes,
                         audio.optString("mimeType", "audio/wav"),
                         "devi-answer-");
-                    runOnUiThread(() -> playGeminiAnswer(file, sessionId, text));
+                    runOnUiThread(() -> {
+                        if (token != geminiAnswerGeneration) {
+                            file.delete();
+                            return;
+                        }
+                        geminiAnswerFiles.add(file);
+                        playNextGeminiAnswerChunk();
+                    });
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        geminiTtsVerified = false;
-                        status.setText("Gemini Voice unavailable: "
-                            + geminiErrorMessage(e)
-                            + " · Android TTS fallback");
-                        speakWithAndroidTts(text, sessionId);
+                        if (token != geminiAnswerGeneration) return;
+                        geminiAnswerGenerating = false;
+                        geminiAnswerGeneration++;
+                        handleGeminiVoiceFailure(clean, sessionId,
+                            geminiErrorMessage(e));
                     });
+                    return;
                 }
+            }
+            runOnUiThread(() -> {
+                if (token != geminiAnswerGeneration) return;
+                geminiAnswerGenerating = false;
+                playNextGeminiAnswerChunk();
             });
+        });
+    }
+
+    private boolean geminiVoiceReady() {
+        return !savedGeminiKey().isEmpty() && !selectedGeminiVoice().isEmpty();
+    }
+
+    private String selectedGeminiVoice() {
+        String voice = prefs.getString("gemini_tts_voice", "");
+        return voice == null ? "" : voice.trim();
+    }
+
+    private void playNextGeminiAnswerChunk() {
+        if (geminiAnswerPaused || geminiAnswerPlayer != null) return;
+        if (geminiAnswerIndex >= geminiAnswerFiles.size()) {
+            if (!geminiAnswerGenerating) {
+                sendVoicePlaybackEvent("stopped", "Natural voice playback पूरी हुई।");
+            }
             return;
         }
-        speakWithAndroidTts(text, sessionId);
+
+        File file = geminiAnswerFiles.get(geminiAnswerIndex);
+        try {
+            geminiAnswerFile = file;
+            geminiAnswerPlayer = new MediaPlayer();
+            geminiAnswerPlayer.setDataSource(file.getAbsolutePath());
+            geminiAnswerPlayer.prepare();
+            geminiAnswerPlayer.setOnCompletionListener(player -> {
+                releaseGeminiAnswerPlayer();
+                geminiAnswerIndex++;
+                playNextGeminiAnswerChunk();
+            });
+            geminiAnswerPlayer.setOnErrorListener((player, what, extra) -> {
+                releaseGeminiAnswerPlayer();
+                handleGeminiVoiceFailure(lastGeminiSpeechText,
+                    lastGeminiSpeechSession, "Audio playback error");
+                return true;
+            });
+            geminiAnswerPlayer.start();
+            geminiTtsVerified = true;
+            sendVoicePlaybackEvent("playing", "भाग "
+                + (geminiAnswerIndex + 1) + "/" + geminiAnswerFiles.size());
+        } catch (Exception e) {
+            releaseGeminiAnswerPlayer();
+            handleGeminiVoiceFailure(lastGeminiSpeechText,
+                lastGeminiSpeechSession,
+                "Audio playback असफल: " + geminiErrorMessage(e));
+        }
+    }
+
+    private void pauseGeminiAnswerPlayback() {
+        if (geminiAnswerPlayer == null) return;
+        try {
+            if (geminiAnswerPlayer.isPlaying()) {
+                geminiAnswerPlayer.pause();
+                geminiAnswerPaused = true;
+                sendVoicePlaybackEvent("paused", "Natural voice रुकी हुई है।");
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void resumeGeminiAnswerPlayback() {
+        geminiAnswerPaused = false;
+        if (geminiAnswerPlayer != null) {
+            try {
+                geminiAnswerPlayer.start();
+                sendVoicePlaybackEvent("playing", "Natural voice फिर चालू।");
+                return;
+            } catch (Exception ignored) { }
+        }
+        playNextGeminiAnswerChunk();
+    }
+
+    private void stopGeminiAnswerPlayback() {
+        geminiAnswerGeneration++;
+        geminiAnswerGenerating = false;
+        releaseGeminiAnswerPlayer();
+        geminiAnswerPaused = false;
+        geminiAnswerIndex = 0;
+        sendVoicePlaybackEvent("stopped", "Natural voice playback बंद।");
+    }
+
+    private void replayGeminiSpeech() {
+        if (geminiAnswerFiles.isEmpty()) {
+            if (!lastGeminiSpeechText.isEmpty()) {
+                speakAnswer(lastGeminiSpeechText, lastGeminiSpeechSession);
+            }
+            return;
+        }
+        releaseGeminiAnswerPlayer();
+        geminiAnswerPaused = false;
+        geminiAnswerIndex = 0;
+        playNextGeminiAnswerChunk();
+    }
+
+    private void clearGeminiAnswerPlayback() {
+        geminiAnswerGeneration++;
+        geminiAnswerGenerating = false;
+        releaseGeminiAnswerPlayer();
+        geminiAnswerPaused = false;
+        geminiAnswerIndex = 0;
+        for (File file : geminiAnswerFiles) {
+            try { file.delete(); } catch (Exception ignored) { }
+        }
+        geminiAnswerFiles.clear();
+    }
+
+    private void releaseGeminiAnswerPlayer() {
+        if (geminiAnswerPlayer != null) {
+            try { geminiAnswerPlayer.setOnCompletionListener(null); } catch (Exception ignored) { }
+            try { geminiAnswerPlayer.setOnErrorListener(null); } catch (Exception ignored) { }
+            try { geminiAnswerPlayer.stop(); } catch (Exception ignored) { }
+            try { geminiAnswerPlayer.release(); } catch (Exception ignored) { }
+            geminiAnswerPlayer = null;
+        }
+        geminiAnswerFile = null;
+    }
+
+    private void handleGeminiVoiceFailure(String text, int sessionId,
+                                          String message) {
+        geminiTtsVerified = false;
+        sendVoicePlaybackEvent("error", message);
+        status.setText("Gemini Natural Voice असफल: " + message);
+        if (prefs.getBoolean("android_tts_fallback", false)) {
+            status.setText("Android TTS fallback · " + message);
+            speakWithAndroidTts(text, sessionId);
+        } else if (voiceLive && sessionId == voiceSessionId) {
+            scheduleVoiceListening(sessionId, 800);
+        }
+    }
+
+    private void sendVoicePlaybackEvent(String state, String detail) {
+        try {
+            JSONObject data = new JSONObject()
+                .put("state", state)
+                .put("detail", detail == null ? "" : detail);
+            heartbeatEvaluate("window.deviVoicePlaybackEvent && window.deviVoicePlaybackEvent("
+                + JSONObject.quote(data.toString()) + ")");
+        } catch (Exception ignored) { }
     }
 
     private void speakWithAndroidTts(String text, int sessionId) {
@@ -1955,47 +2177,6 @@ public class MainActivity extends ComponentActivity {
                 "devi_answer_" + sessionId);
         } else if (voiceLive && sessionId == voiceSessionId) {
             scheduleVoiceListening(sessionId, 500);
-        }
-    }
-
-    private void playGeminiAnswer(File file, int sessionId, String fallbackText) {
-        stopGeminiAnswerPlayback();
-        try {
-            geminiAnswerFile = file;
-            geminiAnswerPlayer = new MediaPlayer();
-            geminiAnswerPlayer.setDataSource(file.getAbsolutePath());
-            geminiAnswerPlayer.prepare();
-            geminiAnswerPlayer.setOnCompletionListener(player -> {
-                stopGeminiAnswerPlayback();
-                if (voiceLive && sessionId == voiceSessionId) {
-                    scheduleVoiceListening(sessionId, 500);
-                }
-            });
-            geminiAnswerPlayer.setOnErrorListener((player, what, extra) -> {
-                stopGeminiAnswerPlayback();
-                speakWithAndroidTts(fallbackText, sessionId);
-                return true;
-            });
-            geminiAnswerPlayer.start();
-            geminiTtsVerified = true;
-        } catch (Exception e) {
-            stopGeminiAnswerPlayback();
-            status.setText("Gemini audio playback असफल · Android TTS fallback");
-            speakWithAndroidTts(fallbackText, sessionId);
-        }
-    }
-
-    private void stopGeminiAnswerPlayback() {
-        if (geminiAnswerPlayer != null) {
-            try { geminiAnswerPlayer.setOnCompletionListener(null); } catch (Exception ignored) { }
-            try { geminiAnswerPlayer.setOnErrorListener(null); } catch (Exception ignored) { }
-            try { geminiAnswerPlayer.stop(); } catch (Exception ignored) { }
-            try { geminiAnswerPlayer.release(); } catch (Exception ignored) { }
-            geminiAnswerPlayer = null;
-        }
-        if (geminiAnswerFile != null) {
-            try { geminiAnswerFile.delete(); } catch (Exception ignored) { }
-            geminiAnswerFile = null;
         }
     }
 
@@ -2021,7 +2202,7 @@ public class MainActivity extends ComponentActivity {
             if (tts != null) {
                 tts.stop();
             }
-            stopGeminiAnswerPlayback();
+            clearGeminiAnswerPlayback();
 
             if (status != null) {
                 status.setText("Voice Live बंद है। दोबारा शुरू करने के लिए Voice दबाएँ।");
@@ -2040,7 +2221,7 @@ public class MainActivity extends ComponentActivity {
         voiceSessionId++;
         if (speechRecognizer != null) speechRecognizer.destroy();
         if (tts != null) tts.shutdown();
-        stopGeminiAnswerPlayback();
+        clearGeminiAnswerPlayback();
         executor.shutdownNow();
         if (heartbeatWebView != null) {
             heartbeatWebView.removeJavascriptInterface("HeartbeatChat");

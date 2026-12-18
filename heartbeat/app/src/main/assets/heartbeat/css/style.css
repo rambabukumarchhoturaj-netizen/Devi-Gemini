@@ -1986,3 +1986,21 @@ body.heartbeat-chat-only .bottom-nav[hidden] {
   background:linear-gradient(145deg,#fff,#dce7ff);
   box-shadow:4px 4px 9px #9aaaca55;font-weight:bold;
 }
+
+/* DEVI GEMINI VOICE PLAYBACK BAR */
+.devi-voice-bar{
+  display:flex;align-items:center;gap:8px;margin:8px 0 4px;
+  padding:7px 10px;border-radius:16px;
+  background:linear-gradient(145deg,#fff,#e5edff);
+  box-shadow:4px 4px 9px #9aaaca55;
+}
+.devi-voice-bar[hidden]{display:none!important}
+.devi-voice-bar #deviVoiceState{
+  flex:1;min-width:0;font-size:12px;line-height:1.3;overflow-wrap:anywhere;
+}
+.devi-voice-bar button{
+  width:38px;height:38px;min-width:38px;border:0;border-radius:50%;
+  background:linear-gradient(145deg,#fff,#d5e0fa);
+  box-shadow:3px 3px 7px #9aaaca66;font-size:16px;
+}
+.devi-voice-state.status-error{color:#a12727}
