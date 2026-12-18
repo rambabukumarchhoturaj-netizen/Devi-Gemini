@@ -113,7 +113,8 @@ public final class DeviApiProviderManager {
         return generateCompatible(provider, key, model, system, prompt, imageBase64);
     }
 
-    private String[] geminiModels(String key) throws Exception {
+    /** Sirf API key se mili hui generateContent models. */
+    private String[] liveGeminiModels(String key) throws Exception {
         ArrayList<String> dynamic = new ArrayList<>();
         HttpURLConnection c = open("https://generativelanguage.googleapis.com/v1beta/models", "GET", key);
         try {
@@ -129,12 +130,20 @@ public final class DeviApiProviderManager {
                 if (id.startsWith("models/")) id = id.substring(7);
                 if (!id.isEmpty() && !dynamic.contains(id)) dynamic.add(id);
             }
+        } finally { c.disconnect(); }
+        return dynamic.toArray(new String[0]);
+    }
+
+    private String[] geminiModels(String key) throws Exception {
+        String[] dynamic;
+        try {
+            dynamic = liveGeminiModels(key);
         } catch (ApiException e) {
             // key से model list न मिले तो भी built-in catalogue दिखाएँ; 401/403 जैसी
             // authentication गलती को ज़रूर रिपोर्ट करें।
             if (e.code != 404) throw e;
-        } finally { c.disconnect(); }
-
+            dynamic = new String[0];
+        }
         ArrayList<String> ids = new ArrayList<>();
         for (String builtIn : GEMINI_MODELS) ids.add(builtIn);
         for (String id : dynamic) if (!ids.contains(id)) ids.add(id);
@@ -202,12 +211,13 @@ public final class DeviApiProviderManager {
             if (first.code != 404) throw first;
             // चुना हुआ model इस key पर उपलब्ध नहीं है (404)। key की असली सूची से
             // काम करने वाला model ढूँढ़कर उसी के साथ जवाब दो, ताकि बार-बार 404 न आए।
-            String[] candidates;
+            ArrayList<String> ordered = new ArrayList<>();
+            ordered.add(GEMINI_DEFAULT_MODEL);
+            ordered.add(GEMINI_FALLBACK_MODEL);
             try {
-                candidates = geminiModels(key);
-            } catch (Exception ignored) {
-                candidates = new String[]{GEMINI_DEFAULT_MODEL, GEMINI_FALLBACK_MODEL};
-            }
+                for (String live : liveGeminiModels(key)) if (!ordered.contains(live)) ordered.add(live);
+            } catch (Exception ignored) { }
+            String[] candidates = ordered.toArray(new String[0]);
             for (String candidate : candidates) {
                 if (candidate.equals(clean)) continue;
                 try {
