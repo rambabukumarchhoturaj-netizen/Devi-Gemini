@@ -1,6 +1,6 @@
 
 const menuItems = [
- "Home","Devi Home","Markets","Documents","My photos",
+ "Features & Status","Home","Devi Home","Markets","Documents","My photos",
  "Website / Coding","Settings","Advanced","Optional",
  "Battery saver","Connectors"
 ];
@@ -12,6 +12,18 @@ menuItems.forEach(name=>{
  b.className = "menu-item";
  b.textContent = "✦  " + name + "   ›";
  b.onclick = ()=>{
+   if(name === "Features & Status"
+      && window.HeartbeatChat
+      && typeof window.HeartbeatChat.openFeatureStatus === "function"){
+     window.HeartbeatChat.openFeatureStatus();
+     return;
+   }
+   if(name === "Settings"
+      && window.HeartbeatChat
+      && typeof window.HeartbeatChat.openSettings === "function"){
+     window.HeartbeatChat.openSettings();
+     return;
+   }
    window.openPage(name);
  };
  menu.appendChild(b);
@@ -349,6 +361,13 @@ function sendMessage(){
 window.deviChatStarted = function(id){
  if(heartbeatPendingBubble){
    heartbeatPendingBubble.dataset.executionId = String(id);
+ }
+};
+
+window.deviChatNotice = function(message){
+ if(heartbeatPendingBubble){
+   heartbeatPendingBubble.textContent =
+     message || "कृपया प्रतीक्षा करें…";
  }
 };
 

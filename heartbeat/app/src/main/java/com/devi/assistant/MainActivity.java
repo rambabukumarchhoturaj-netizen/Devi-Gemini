@@ -96,6 +96,7 @@ public class MainActivity extends ComponentActivity {
     private static final int REQ_WAKE_WORD_PERMISSION = 106;
     private static final int REQ_HOME_PHOTOS = 107;
     private static final int REQ_GEMMA_MODEL = 108;
+    private static final int REQ_LOCATION = 109;
     private static final int MAX_UPLOADED_HOME_PHOTOS = 20;
 
     private EditText openRouterKey, geminiKey, groqKey, questionInput;
@@ -139,6 +140,11 @@ public class MainActivity extends ComponentActivity {
     private LinearLayout settingsSliderPanel;
     private View settingsSliderHandle;
     private boolean settingsSliderOpen = false;
+    private TextView geminiChatStatus, geminiVoiceStatus;
+    private final java.util.concurrent.atomic.AtomicInteger heartbeatChatRequestIds =
+        new java.util.concurrent.atomic.AtomicInteger(7000);
+    private volatile String pendingLocationQuestion;
+    private volatile boolean geminiConnectionVerified = false;
 
     private FrameLayout actionPanel;
     private ImageView deviAvatar;
@@ -932,6 +938,67 @@ public class MainActivity extends ComponentActivity {
         verifyGemini.setOnClickListener(
             v -> verifyProviderKey(1)
         );
+
+        Button toggleGeminiKey = makeButton(
+            "👁 Gemini API Key दिखाएँ / छिपाएँ", 0xFF1976D2);
+        geminiSettingsSection.addView(
+            toggleGeminiKey, new LinearLayout.LayoutParams(-1, dp(48))
+        );
+        toggleGeminiKey.setOnClickListener(v -> {
+            int type = geminiKey.getInputType();
+            boolean hidden =
+                (type & android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD) != 0;
+            geminiKey.setInputType(hidden
+                ? android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                : android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            geminiKey.setSelection(geminiKey.getText().length());
+        });
+
+        Button listGeminiModels = makeButton("📋 सभी Gemini models", 0xFF1976D2);
+        geminiSettingsSection.addView(
+            listGeminiModels, new LinearLayout.LayoutParams(-1, dp(48))
+        );
+        listGeminiModels.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle("Gemini models")
+            .setItems(DeviApiProviderManager.GEMINI_MODELS, (d, which) -> {
+                String chosen = DeviApiProviderManager.GEMINI_MODELS[which];
+                geminiModelInput.setText(chosen);
+                prefs.edit().putString("gemini_model", chosen).apply();
+                Toast.makeText(this, "Model: " + chosen, Toast.LENGTH_SHORT).show();
+            })
+            .setPositiveButton("बंद करें", null)
+            .show());
+
+        Button disconnectGemini = makeButton(
+            "✕ Gemini Key हटाएँ (Disconnect)", 0xFF8B3A3A);
+        geminiSettingsSection.addView(
+            disconnectGemini, new LinearLayout.LayoutParams(-1, dp(48))
+        );
+        disconnectGemini.setOnClickListener(v -> new AlertDialog.Builder(this)
+            .setTitle("Gemini key हटाएँ?")
+            .setMessage("Key इस फोन के encrypted storage से हट जाएगी। Chat और Voice तब तक काम नहीं करेंगे जब तक नई key सेव न हो।")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Remove", (d, w) -> {
+                secretStore.remove("gemini_key");
+                prefs.edit().remove("gemini_key").apply();
+                geminiKey.setText("");
+                geminiConnectionVerified = false;
+                updateGeminiStatusLabels(
+                    "Disconnected · API key हटाई गई",
+                    "Disconnected · API key हटाई गई");
+                Toast.makeText(this, "Gemini key हटा दी गई।",
+                    Toast.LENGTH_LONG).show();
+            }).show());
+
+        geminiChatStatus = label("", 12, 0xFFBDB8CC);
+        geminiSettingsSection.addView(geminiChatStatus);
+        geminiVoiceStatus = label("", 12, 0xFFBDB8CC);
+        geminiSettingsSection.addView(geminiVoiceStatus);
+        updateGeminiStatusLabels(
+            geminiApiStatusText(),
+            liveVoiceStatusText());
 
         TextView groqTitle = label("GROQ", 13, 0xFFFFC878);
         groqTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -2534,35 +2601,139 @@ public class MainActivity extends ComponentActivity {
             return;
         }
 
-        if (termuxBridge == null) {
-            heartbeatEvaluate("window.deviChatError && window.deviChatError('Termux bridge उपलब्ध नहीं है।')");
+        // Gemini is the main AI engine for chat. Termux is only needed for the
+        // separate Terminal page, never for a normal chat message.
+        if (questionNeedsLocation(clean) && !hasLocationPermission()) {
+            pendingLocationQuestion = clean;
+            runOnUiThread(() -> requestPermissions(
+                new String[]{
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                },
+                REQ_LOCATION
+            ));
+            heartbeatEvaluate("window.deviChatNotice && window.deviChatNotice('Location permission माँगी जा रही है। अनुमति के बाद जवाब तैयार होगा।')");
             return;
         }
 
+        sendHeartbeatChatToGemini(clean);
+    }
+
+    private void sendHeartbeatChatToGemini(String question) {
+        final int requestId = heartbeatChatRequestIds.incrementAndGet();
+        heartbeatEvaluate("window.deviChatStarted && window.deviChatStarted("
+            + requestId + ")");
+
+        final String key = savedGeminiKey();
+        if (key.isEmpty()) {
+            heartbeatEvaluate("window.deviChatError && window.deviChatError('Gemini API key सेट नहीं है। Settings → Gemini में key सेव करें।')");
+            return;
+        }
+
+        final String model = savedGeminiModel();
+
+        apiCheckExecutor.execute(() -> {
+            try {
+                String location = locationContextForQuestion(question);
+                String systemPrompt = loadDeviMasterPrompt();
+                if (!location.isEmpty()) {
+                    systemPrompt += "\n\nUser's approximate device location: " + location
+                        + ". Use it only when the question needs location context.";
+                }
+
+                String answer = providerManager.generate(
+                    DeviApiProviderManager.GEMINI, key, model,
+                    systemPrompt, question, null
+                );
+                geminiConnectionVerified = true;
+
+                JSONObject payload = new JSONObject()
+                    .put("ok", true)
+                    .put("response", answer)
+                    .put("executable", false)
+                    .put("executed", false);
+
+                heartbeatEvaluate("window.deviChatResult && window.deviChatResult("
+                    + requestId + "," + JSONObject.quote(payload.toString())
+                    + ",\"\",0,0,\"\")");
+
+                try {
+                    memoryDb.saveChat("आप", question, currentConversationId);
+                    memoryDb.saveChat("Devi", answer, currentConversationId);
+                } catch (Exception ignored) { }
+            } catch (Exception e) {
+                String message = e.getMessage() == null
+                    ? "Gemini request असफल" : e.getMessage();
+                heartbeatEvaluate("window.deviChatError && window.deviChatError("
+                    + JSONObject.quote(message) + ")");
+            }
+        });
+    }
+
+    private String savedGeminiKey() {
+        String key = loadProviderSecret("gemini_key");
+        return key == null ? "" : key.trim();
+    }
+
+    private String savedGeminiModel() {
+        String model = prefs == null ? "" : prefs.getString("gemini_model", "");
+        return DeviApiProviderManager.normalizeModel(
+            model, DeviApiProviderManager.GEMINI);
+    }
+
+    private boolean hasLocationPermission() {
+        return ContextCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED
+            || ContextCompat.checkSelfPermission(
+                this, Manifest.permission.ACCESS_COARSE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private boolean questionNeedsLocation(String question) {
+        String lower = question == null ? "" : question.toLowerCase(Locale.ROOT);
+        String[] hints = {
+            "location", "लोकेशन", "कहाँ", "कहां", "पास में", "के पास", "आसपास",
+            "near me", "weather", "मौसम", "distance", "दूरी", "रास्ता", "directions"
+        };
+        for (String hint : hints) {
+            if (lower.contains(hint)) return true;
+        }
+        return false;
+    }
+
+    private String locationContextForQuestion(String question) {
+        if (!questionNeedsLocation(question) || !hasLocationPermission()) return "";
         try {
-            JSONObject request = new JSONObject();
-            request.put("text", clean);
-            request.put("session_id", "heartbeat-default");
+            android.location.LocationManager manager =
+                (android.location.LocationManager) getSystemService(LOCATION_SERVICE);
+            if (manager == null) return "";
 
-            termuxBridge.runHeartbeatChat(request.toString(),
-                new DeviTermuxBridge.Callback() {
-                    @Override
-                    public void onStarted(int id) {
-                        heartbeatExecutionIds.add(id);
-                        heartbeatEvaluate(
-                            "window.deviChatStarted && window.deviChatStarted("
-                            + id + ")");
-                    }
-
-                    @Override
-                    public void onError(String message) {
-                        heartbeatEvaluate(
-                            "window.deviChatError && window.deviChatError("
-                            + JSONObject.quote(message) + ")");
-                    }
-                });
+            android.location.Location best = null;
+            long now = System.currentTimeMillis();
+            for (String provider : manager.getProviders(true)) {
+                android.location.Location candidate =
+                    manager.getLastKnownLocation(provider);
+                if (candidate == null) continue;
+                boolean candidateFresh =
+                    now - candidate.getTime() <= 10 * 60 * 1000L;
+                boolean bestFresh = best != null
+                    && now - best.getTime() <= 10 * 60 * 1000L;
+                if (best == null
+                        || (candidateFresh && !bestFresh)
+                        || (candidateFresh == bestFresh
+                            && candidate.getAccuracy() < best.getAccuracy())) {
+                    best = candidate;
+                }
+            }
+            if (best == null) return "";
+            // ~100 m rounding: enough for weather/directions, less precise than GPS.
+            return String.format(
+                Locale.US, "%.3f, %.3f (±%.0f m)",
+                best.getLatitude(), best.getLongitude(), best.getAccuracy()
+            );
         } catch (Exception e) {
-            heartbeatEvaluate("window.deviChatError && window.deviChatError('Chat request तैयार नहीं हो सका।')");
+            return "";
         }
     }
 
@@ -2570,6 +2741,23 @@ public class MainActivity extends ComponentActivity {
         @android.webkit.JavascriptInterface
         public void sendMessage(String text) {
             runHeartbeatChat(text);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void startLiveVoice() {
+            runOnUiThread(() -> toggleVoiceLive());
+        }
+
+        @android.webkit.JavascriptInterface
+        public void openSettings() {
+            runOnUiThread(() -> {
+                if (settingsButton != null) settingsButton.performClick();
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void openFeatureStatus() {
+            runOnUiThread(() -> openSettingsPageFromHome("Features & Status"));
         }
     }
 
@@ -2805,6 +2993,7 @@ public class MainActivity extends ComponentActivity {
         heartbeatSettings.setAllowContentAccess(false);
         heartbeatSettings.setAllowFileAccessFromFileURLs(false);
         heartbeatSettings.setAllowUniversalAccessFromFileURLs(false);
+        heartbeatSettings.setGeolocationEnabled(true);
 
         heartbeatWebView.setWebViewClient(new WebViewClient() {
             @Override
@@ -2829,6 +3018,17 @@ public class MainActivity extends ComponentActivity {
                     || !url.startsWith(
                         "file:///android_asset/heartbeat/"
                     );
+            }
+        });
+
+        heartbeatWebView.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override
+            public void onGeolocationPermissionsShowPrompt(
+                    String origin,
+                    android.webkit.GeolocationPermissions.Callback callback) {
+                boolean localOrigin = origin == null
+                    || origin.startsWith("file://");
+                callback.invoke(origin, localOrigin, false);
             }
         });
 
@@ -3685,6 +3885,160 @@ public class MainActivity extends ComponentActivity {
         row.setOnClickListener(v -> action.run());
     }
 
+    private void addFeatureRow(LinearLayout parent, String name, String statusText,
+                               Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.VERTICAL);
+        row.setPadding(dp(14), dp(10), dp(12), dp(10));
+        row.setBackground(rounded(0xFF1C1D22, 0xFF30323A));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heading = label(name, 15, 0xFFF3F4F6);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        top.addView(heading, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Button open = makeButton("खोलें", themePalette.accent());
+        top.addView(open, new LinearLayout.LayoutParams(dp(92), dp(40)));
+        row.addView(top);
+
+        TextView detail = label(statusText, 13, featureStatusColor(statusText));
+        detail.setTypeface(Typeface.DEFAULT_BOLD);
+        row.addView(detail);
+
+        open.setOnClickListener(v -> action.run());
+
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.setMargins(0, 0, 0, dp(8));
+        parent.addView(row, params);
+    }
+
+    private int featureStatusColor(String statusText) {
+        if (statusText == null) return 0xFFBFC2CC;
+        if (statusText.startsWith("Connected")
+                || statusText.startsWith("Available")
+                || statusText.startsWith("Configured")) return 0xFF7FE0A8;
+        if (statusText.startsWith("Pending")) return 0xFFFFC878;
+        return 0xFFFF8A8A;
+    }
+
+    private boolean geminiKeyReady() {
+        return !savedGeminiKey().isEmpty();
+    }
+
+    private int preferredAiProvider() {
+        // Gemini is the main AI engine whenever a Gemini key is configured.
+        if (geminiKeyReady()) return DeviApiProviderManager.GEMINI;
+        return providerSpinner == null
+            ? DeviApiProviderManager.GEMINI
+            : providerSpinner.getSelectedItemPosition();
+    }
+
+    private String geminiApiStatusText() {
+        if (!geminiKeyReady()) return "Pending · Gemini API key सेव नहीं है";
+        if (!geminiConnectionVerified) return "Pending · Key saved, Test बाकी";
+        return "Connected · " + savedGeminiModel();
+    }
+
+    private boolean micPermissionGranted() {
+        return ContextCompat.checkSelfPermission(
+            this, Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private String liveVoiceStatusText() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            return "Not working · Speech Recognition unavailable";
+        }
+        if (!micPermissionGranted()) return "Pending · Microphone permission";
+        if (!prefs.getBoolean("cloud_use_consent", false)) {
+            return "Pending · Cloud consent";
+        }
+        if (!prefs.getBoolean("paid_api_consent", false)) {
+            return "Pending · Paid API consent";
+        }
+        if (!geminiKeyReady()) return "Pending · Gemini API key";
+        if (!geminiConnectionVerified) return "Pending · Gemini key saved, Test बाकी";
+        return "Connected · Android STT + Gemini AI";
+    }
+
+    private String locationStatusText() {
+        return hasLocationPermission()
+            ? "Connected · Native location permission"
+            : "Pending · Location permission";
+    }
+
+    private void requestLocationPermission() {
+        if (hasLocationPermission()) {
+            Toast.makeText(this, "Location permission पहले से चालू है।",
+                Toast.LENGTH_SHORT).show();
+            return;
+        }
+        requestPermissions(new String[]{
+            Manifest.permission.ACCESS_FINE_LOCATION,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        }, REQ_LOCATION);
+    }
+
+    private String termuxStatusText() {
+        DeviTermuxBridge bridge =
+            termuxBridge != null ? termuxBridge : new DeviTermuxBridge(this);
+        try {
+            if (!bridge.isTermuxInstalled()) {
+                return "Not working · Termux not installed";
+            }
+            if (!bridge.hasRunPermission()) {
+                return "Pending · RUN_COMMAND permission";
+            }
+            return "Connected · Termux ready";
+        } catch (Exception e) {
+            return "Not working · " + (e.getMessage() == null
+                ? e.getClass().getSimpleName() : e.getMessage());
+        }
+    }
+
+    private boolean notificationListenerEnabled() {
+        try {
+            String enabled = android.provider.Settings.Secure.getString(
+                getContentResolver(), "enabled_notification_listeners");
+            return enabled != null && enabled.toLowerCase(Locale.ROOT)
+                .contains(getPackageName().toLowerCase(Locale.ROOT));
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String wakeWordStatusText() {
+        if (!prefs.getBoolean("wake_word_enabled", false)) {
+            return "Pending · Wake Word बंद है";
+        }
+        if (!micPermissionGranted()) return "Pending · Microphone permission";
+        return "Connected · Wake Word सेव है";
+    }
+
+    private String geminiTtsStatusText() {
+        String voice = prefs.getString("gemini_tts_voice", "");
+        if (!geminiKeyReady()) return "Pending · Gemini API key";
+        if (voice == null || voice.trim().isEmpty()) return "Pending · Voice चुनें";
+        return "Connected · Gemini TTS · " + voice;
+    }
+
+    private String localAiStatusText() {
+        if (localModelCheckBox == null || !localModelCheckBox.isChecked()) {
+            return "Not connected · Local AI बंद है";
+        }
+        return "Pending · Endpoint सेट है, Test बाकी";
+    }
+
+    private void updateGeminiStatusLabels(String chat, String voice) {
+        if (geminiChatStatus != null) {
+            geminiChatStatus.setText("Chat: " + chat);
+        }
+        if (geminiVoiceStatus != null) {
+            geminiVoiceStatus.setText("Live Voice: " + voice);
+        }
+    }
+
     private void showSettingsLanding() {
         if (settingsPageHost == null || settingsLanding == null) return;
         settingsPageTitle.setText("Settings");
@@ -3740,6 +4094,7 @@ public class MainActivity extends ComponentActivity {
         settingsPageHost.addView(landingScroll, new FrameLayout.LayoutParams(-1, -1));
 
         String[][] rows = {
+            {"Features & Status", "Every feature, its button and real status"},
             {"General Settings", "App behavior and local model"},
             {"Notifications", "Reminders and notification access"},
             {"Voice Settings", "Wake word and spoken replies"},
@@ -3757,6 +4112,101 @@ public class MainActivity extends ComponentActivity {
         };
         for (String[] item : rows) addSettingsRow(settingsLanding, item[0], item[1],
             () -> showSettingsPage(item[0]));
+
+        ScrollView featuresScroll = createSettingsPage();
+        LinearLayout features = settingsPageContent(featuresScroll);
+        features.addView(label(
+            "हर फीचर का असली status इस फोन पर जाँचा जाता है: Connected = जरूरी key/permission मौजूद, Pending = सेटअप बाकी, Not working = अभी उपलब्ध नहीं।",
+            12, 0xFFAEB1BA));
+
+        final LinearLayout featureList = new LinearLayout(this);
+        featureList.setOrientation(LinearLayout.VERTICAL);
+        features.addView(featureList, new LinearLayout.LayoutParams(-1, -2));
+
+        final Runnable[] refreshFeatures = new Runnable[1];
+        refreshFeatures[0] = () -> {
+            featureList.removeAllViews();
+
+            addFeatureRow(featureList, "Gemini API", geminiApiStatusText(),
+                () -> showSettingsPage("API Providers"));
+
+            addFeatureRow(featureList, "Cloud / Paid consent",
+                prefs.getBoolean("cloud_use_consent", false)
+                    && prefs.getBoolean("paid_api_consent", false)
+                    ? "Connected · Consent दिया गया"
+                    : "Pending · Consent चाहिए",
+                () -> showSettingsPage("Security and Login"));
+
+            addFeatureRow(featureList, "Chat (WebView)", geminiApiStatusText(), () -> {
+                dialog.dismiss();
+                showAppPage(7);
+            });
+
+            addFeatureRow(featureList, "Native Chat page", geminiApiStatusText(), () -> {
+                dialog.dismiss();
+                selectInterface(DeviThemePalette.CLEAN_CHAT, 2);
+            });
+
+            addFeatureRow(featureList, "Live Voice", liveVoiceStatusText(), () -> {
+                dialog.dismiss();
+                showAppPage(5);
+                toggleVoiceLive();
+            });
+
+            addFeatureRow(featureList, "Voice Assistant", liveVoiceStatusText(),
+                () -> showSettingsPage("Voice Settings"));
+
+            addFeatureRow(featureList, "Location queries", locationStatusText(),
+                () -> requestLocationPermission());
+
+            addFeatureRow(featureList, "Terminal (Termux)", termuxStatusText(), () -> {
+                dialog.dismiss();
+                showAppPage(4);
+            });
+
+            addFeatureRow(featureList, "Mind / Memory", "Connected · Local memory database",
+                () -> { dialog.dismiss(); openMindMemory(); });
+
+            addFeatureRow(featureList, "Alerts / Notifications",
+                notificationListenerEnabled()
+                    ? "Connected · Notification access"
+                    : "Pending · Notification access",
+                () -> showSettingsPage("Notifications"));
+
+            addFeatureRow(featureList, "Wake Word", wakeWordStatusText(),
+                () -> showSettingsPage("Voice Settings"));
+
+            addFeatureRow(featureList, "Gemini Cloud TTS", geminiTtsStatusText(),
+                () -> showSettingsPage("Voice Settings"));
+
+            addFeatureRow(featureList, "Chat attachments",
+                "Pending · File picker only; Gemini upload बाकी",
+                () -> { dialog.dismiss(); showAppPage(7); });
+
+            addFeatureRow(featureList, "Gemini phone actions",
+                "Pending · Native action bridge बाकी",
+                () -> showSettingsPage("Accessibility and Phone Assistant"));
+
+            addFeatureRow(featureList, "Local AI", localAiStatusText(),
+                () -> showSettingsPage("General Settings"));
+
+            addFeatureRow(featureList, "Heartbeat UI", "Connected · WebView Home",
+                () -> { dialog.dismiss(); showAppPage(7); });
+
+            addFeatureRow(featureList, "AI Girl interface", "Available · Theme switch",
+                () -> { dialog.dismiss(); selectInterface(DeviThemePalette.AI_GIRL, 1); });
+        };
+        refreshFeatures[0].run();
+
+        Button refreshFeatureStatus = makeButton(
+            "↻ Status फिर जाँचें", themePalette.accent());
+        features.addView(refreshFeatureStatus,
+            new LinearLayout.LayoutParams(-1, dp(48)));
+        refreshFeatureStatus.setOnClickListener(v -> refreshFeatures[0].run());
+
+        featuresScroll.setVisibility(View.GONE);
+        settingsPageHost.addView(featuresScroll, new FrameLayout.LayoutParams(-1, -1));
+        settingsPages.put("Features & Status", featuresScroll);
 
         LinearLayout api = settingsPageContent(createSettingsPage());
         api.addView(label("Default provider", 13, 0xFFAEB1BA));
@@ -4564,12 +5014,20 @@ public class MainActivity extends ComponentActivity {
                 prefs.edit().putString("gemini_model", selected).apply();
                 runOnUiThread(() -> {
                     geminiModelInput.setText(selected);
+                    geminiConnectionVerified = true;
+                    updateGeminiStatusLabels(
+                        "Connected · " + selected,
+                        "Ready · Android STT + Gemini AI");
                     status.setText("✓ Gemini connection सफल। Model: " + selected);
                     Toast.makeText(this, "Gemini Connected Successfully", Toast.LENGTH_LONG).show();
                 });
             } catch (Exception e) {
                 String message = e.getMessage() == null ? "Network/provider error" : e.getMessage();
                 runOnUiThread(() -> {
+                    geminiConnectionVerified = false;
+                    updateGeminiStatusLabels(
+                        "Error · " + message,
+                        "Pending · Gemini error");
                     status.setText("Gemini connection असफल: " + message);
                     Toast.makeText(this, message, Toast.LENGTH_LONG).show();
                 });
@@ -5223,8 +5681,11 @@ public class MainActivity extends ComponentActivity {
             return;
         }
         saveSettings();
-        int provider = providerSpinner.getSelectedItemPosition();
-        String key = providerKey(provider);
+        int provider = preferredAiProvider();
+        String initialKey = providerKey(provider);
+        final String key =
+            provider == DeviApiProviderManager.GEMINI && initialKey.isEmpty()
+                ? savedGeminiKey() : initialKey;
         final String selectedModel = providerModel(provider);
         DeviCentralMind.Decision mindDecision =
             centralMind.decide(question, selectedImage != null, provider);
@@ -5748,6 +6209,17 @@ public class MainActivity extends ComponentActivity {
             prefs.edit().putBoolean("call_awareness_enabled", granted).apply();
             Toast.makeText(this, granted ? "Call state awareness चालू है।" : "Phone State अनुमति नहीं मिली।",
                     Toast.LENGTH_LONG).show();
+            return;
+        }
+        if (requestCode == REQ_LOCATION) {
+            String question = pendingLocationQuestion;
+            pendingLocationQuestion = null;
+            boolean granted = hasLocationPermission();
+            Toast.makeText(this, granted
+                    ? "Location अनुमति मिल गई।"
+                    : "Location अनुमति नहीं मिली; बिना location के जवाब दिया जाएगा।",
+                    Toast.LENGTH_SHORT).show();
+            if (question != null) sendHeartbeatChatToGemini(question);
             return;
         }
         if (requestCode == REQ_WAKE_WORD_PERMISSION) {

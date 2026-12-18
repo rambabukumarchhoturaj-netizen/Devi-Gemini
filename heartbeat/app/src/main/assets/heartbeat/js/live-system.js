@@ -152,6 +152,9 @@
    const field = el("chatInput");
    if(field && field.value.trim()){
     sendCurrent();
+   }else if(window.HeartbeatChat &&
+     typeof window.HeartbeatChat.startLiveVoice === "function"){
+    window.HeartbeatChat.startLiveVoice();
    }else{
     alert("Live Voice इंजन अभी कनेक्ट नहीं है।");
    }

@@ -73,7 +73,7 @@ function renderChat(){
 
 function renderVoice(){
   stopCamera();
-  const body = pageShell("Voice Assistant", "माइक्रोफोन अनुमति जाँचें। वास्तविक AI Voice Engine अभी कनेक्ट नहीं है।");
+  const body = pageShell("Voice Assistant", "माइक्रोफोन जाँचें। Gemini AI से बातचीत शुरू करें।");
   body.innerHTML = `
     <section class="devi-feature-card devi-voice-card">
       <div class="devi-feature-symbol">🎙</div>
@@ -83,6 +83,12 @@ function renderVoice(){
     </section>`;
   document.getElementById("deviVoiceCheck").onclick = async ()=>{
     const status = document.getElementById("deviVoiceStatus");
+    if(window.HeartbeatChat
+       && typeof window.HeartbeatChat.startLiveVoice === "function"){
+      status.textContent = "Gemini Live Voice शुरू हो रहा है… बोलिए।";
+      window.HeartbeatChat.startLiveVoice();
+      return;
+    }
     if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
       status.textContent = "इस ब्राउज़र में माइक्रोफोन सुविधा उपलब्ध नहीं है।";
       return;
