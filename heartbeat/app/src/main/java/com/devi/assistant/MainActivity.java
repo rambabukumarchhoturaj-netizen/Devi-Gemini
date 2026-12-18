@@ -97,6 +97,7 @@ public class MainActivity extends ComponentActivity {
     private static final int REQ_LOCATION = 109;
     private static final int REQ_APP_PERMISSION = 110;
     private EditText questionInput;
+    private TextView status;
     private DeviThemePalette themePalette;
     private DeviSecretStore secretStore;
     private DeviGeminiClient providerManager;
