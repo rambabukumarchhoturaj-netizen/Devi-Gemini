@@ -96,16 +96,11 @@ public class MainActivity extends ComponentActivity {
     private static final int REQ_WAKE_WORD_PERMISSION = 106;
     private static final int REQ_LOCATION = 109;
     private static final int REQ_APP_PERMISSION = 110;
-    private EditText openRouterKey, geminiKey, groqKey, questionInput;
-    private EditText openRouterModelInput, geminiModelInput, groqModelInput;
-    private LinearLayout openRouterSettingsSection, geminiSettingsSection, groqSettingsSection;
-    private android.widget.CheckBox fallbackEnabledCheckBox, ttsAutoReadCheckBox;
+    private EditText questionInput;
     private DeviThemePalette themePalette;
     private DeviSecretStore secretStore;
-    private DeviApiProviderManager providerManager;
+    private DeviGeminiClient providerManager;
 
-    private Spinner providerSpinner;
-    private LinearLayout chatContainer;
     private FrameLayout pageHost;
     private LinearLayout heartbeatPage;
     private WebView heartbeatWebView;
@@ -184,7 +179,7 @@ public class MainActivity extends ComponentActivity {
         bg = themePalette.background(); panel = themePalette.panel();
         purple = themePalette.accent(); blue = themePalette.blue();
         secretStore = new DeviSecretStore(this);
-        providerManager = new DeviApiProviderManager();
+        providerManager = new DeviGeminiClient();
         memoryDb = new DeviMemoryDatabase(this);
         currentConversationId = prefs.getString("active_conversation_id", "");
         if (currentConversationId.isEmpty()) {
@@ -591,7 +586,7 @@ public class MainActivity extends ComponentActivity {
                 }
 
                 String answer = providerManager.generate(
-                    DeviApiProviderManager.GEMINI, key, model,
+                    key, model,
                     systemPrompt, question, null
                 );
                 geminiConnectionVerified = true;
@@ -626,8 +621,7 @@ public class MainActivity extends ComponentActivity {
 
     private String savedGeminiModel() {
         String model = prefs == null ? "" : prefs.getString("gemini_model", "");
-        return DeviApiProviderManager.normalizeModel(
-            model, DeviApiProviderManager.GEMINI);
+        return DeviGeminiClient.normalizeModel(model);
     }
 
     private boolean hasLocationPermission() {
@@ -757,8 +751,7 @@ public class MainActivity extends ComponentActivity {
                         sendGeminiState("चुना हुआ model अब text chat के लिए उपलब्ध नहीं है। Models में से नया model चुनें।");
                         return;
                     }
-                    providerManager.testConnection(
-                        DeviApiProviderManager.GEMINI, key, resolved);
+                    providerManager.testConnection(key, resolved);
                     geminiConnectionVerified = true;
                     prefs.edit().putString("gemini_model", resolved).apply();
                     sendGeminiState("Gemini connection सफल · " + resolved);
@@ -1182,32 +1175,7 @@ public class MainActivity extends ComponentActivity {
         return legacy;
     }
 
-    private String providerKey(int provider) {
-        if (provider == DeviApiProviderManager.OPENROUTER && openRouterKey != null)
-            return openRouterKey.getText().toString().trim();
-        if (provider == DeviApiProviderManager.GEMINI && geminiKey != null)
-            return geminiKey.getText().toString().trim();
-        if (provider == DeviApiProviderManager.GROQ && groqKey != null)
-            return groqKey.getText().toString().trim();
-        return "";
-    }
 
-    private String providerModel(int provider) {
-        if (provider == DeviApiProviderManager.OPENROUTER && openRouterModelInput != null)
-            return openRouterModelInput.getText().toString().trim();
-        if (provider == DeviApiProviderManager.GEMINI && geminiModelInput != null)
-            return geminiModelInput.getText().toString().trim();
-        if (provider == DeviApiProviderManager.GROQ && groqModelInput != null)
-            return groqModelInput.getText().toString().trim();
-        return "";
-    }
-
-    private String savedProviderModel(int provider) {
-        String saved = provider == 0 ? prefs.getString("openrouter_model", "")
-            : provider == 1 ? prefs.getString("gemini_model", "")
-            : prefs.getString("groq_model", "");
-        return DeviApiProviderManager.normalizeModel(saved, provider);
-    }
 
 
 
@@ -1238,14 +1206,6 @@ public class MainActivity extends ComponentActivity {
 
     private boolean geminiKeyReady() {
         return !savedGeminiKey().isEmpty();
-    }
-
-    private int preferredAiProvider() {
-        // Gemini is the main AI engine whenever a Gemini key is configured.
-        if (geminiKeyReady()) return DeviApiProviderManager.GEMINI;
-        return providerSpinner == null
-            ? DeviApiProviderManager.GEMINI
-            : providerSpinner.getSelectedItemPosition();
     }
 
     private String geminiApiStatusText() {
@@ -1924,14 +1884,10 @@ public class MainActivity extends ComponentActivity {
             status.setText("पहले सवाल लिखें या बोलें।");
             return;
         }
-        int provider = preferredAiProvider();
-        String initialKey = providerKey(provider);
-        final String key =
-            provider == DeviApiProviderManager.GEMINI && initialKey.isEmpty()
-                ? savedGeminiKey() : initialKey;
-        final String selectedModel = providerModel(provider);
+        final String key = savedGeminiKey();
+        final String selectedModel = savedGeminiModel();
         DeviCentralMind.Decision mindDecision =
-            centralMind.decide(question, selectedImage != null, provider);
+            centralMind.decide(question, selectedImage != null);
         if (mindDecision.route == DeviCentralMind.Route.BLOCKED) {
             status.setText(mindDecision.reason);
             addChatMessage("Devi", mindDecision.reason
@@ -1953,8 +1909,7 @@ public class MainActivity extends ComponentActivity {
         }
 
         if (mindDecision.route != DeviCentralMind.Route.LOCAL_LLM && key.isEmpty()) {
-            status.setText(provider == 0 ? "पहले OpenRouter API Key डालें।"
-                : provider == 1 ? "पहले Gemini API Key डालें।" : "पहले Groq API Key डालें।");
+            status.setText("पहले Settings में Gemini API Key सेव करें।");
             if (voiceLive) {
                 voiceLive = false;
                 voiceSessionId++;
@@ -2055,8 +2010,8 @@ public class MainActivity extends ComponentActivity {
                         + "नीचे तुम्हारी स्थानीय बातचीत की Memory है। इसे संदर्भ की तरह उपयोग करो; "
                         + "गलत या विरोधाभासी जानकारी को तथ्य मत मानो।\n" + memoryContext;
                     String imageData = imageToSend == null ? null : bitmapToBase64(imageToSend);
-                    answer = generateCloudWithFallback(provider, key, selectedModel,
-                        systemPrompt, question, imageData);
+                    answer = providerManager.generate(
+                        key, selectedModel, systemPrompt, question, imageData);
                 }
 
                 final String finalAnswer = answer;
@@ -2207,46 +2162,9 @@ public class MainActivity extends ComponentActivity {
             + note.substring(0, Math.min(note.length(), 1000));
     }
 
-    private String generateCloudWithFallback(int provider, String key, String selectedModel,
-            String systemPrompt, String question, String imageBase64) throws Exception {
-        try {
-            return generateCloud(provider, key, selectedModel, systemPrompt, question, imageBase64);
-        } catch (Exception primaryError) {
-            if (!prefs.getBoolean("fallback_enabled", false)) throw primaryError;
-            int fallback = Math.max(0, Math.min(2, prefs.getInt("fallback_provider", 1)));
-            if (fallback == provider) throw primaryError;
-            String fallbackKey = secretStore.get(
-                fallback == 0 ? "openrouter_key" : fallback == 1 ? "gemini_key" : "groq_key");
-            if (fallbackKey.isEmpty()) throw primaryError;
-            try {
-                return generateCloud(fallback, fallbackKey, savedProviderModel(fallback),
-                    systemPrompt, question, imageBase64);
-            } catch (Exception fallbackError) {
-                throw new Exception("Primary provider failed; configured fallback also failed: "
-                    + (fallbackError.getMessage() == null ? "provider error" : fallbackError.getMessage()),
-                    primaryError);
-            }
-        }
-    }
 
-    private String generateCloud(int provider, String key, String model,
-            String systemPrompt, String question, String imageBase64) throws Exception {
-        String chosen = model == null ? "" : model.trim();
-        if (chosen.isEmpty()) {
-            // खाली model कभी 404 नहीं देगा — provider का सुरक्षित default लगाएँ।
-            chosen = provider == DeviApiProviderManager.OPENROUTER
-                ? "openrouter/free" : DeviApiProviderManager.normalizeModel("", provider);
-            final String resolved = chosen;
-            prefs.edit().putString(provider == 0 ? "openrouter_model"
-                : provider == 1 ? "gemini_model" : "groq_model", resolved).apply();
-            runOnUiThread(() -> {
-                if (provider == 0 && openRouterModelInput != null) openRouterModelInput.setText(resolved);
-                else if (provider == 1 && geminiModelInput != null) geminiModelInput.setText(resolved);
-                else if (provider == 2 && groqModelInput != null) groqModelInput.setText(resolved);
-            });
-        }
-        return providerManager.generate(provider, key, chosen, systemPrompt, question, imageBase64);
-    }
+
+
 
     private String bitmapToBase64(Bitmap bitmap) {
         Bitmap scaled = bitmap;

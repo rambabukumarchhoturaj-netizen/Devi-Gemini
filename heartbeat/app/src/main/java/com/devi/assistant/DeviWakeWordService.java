@@ -584,9 +584,9 @@ public class DeviWakeWordService extends Service
                     memoryDb.getRelevantContext(question, voiceConversationId);
 
                 DeviCentralMind centralMind = new DeviCentralMind(this);
-                int provider = Math.max(0, Math.min(2, prefs.getInt("provider", 1)));
+
                 DeviCentralMind.Decision decision =
-                    centralMind.decide(question, false, provider);
+                    centralMind.decide(question, false);
 
                 String systemPrompt = loadServiceMasterPrompt()
                     + "\n\nस्थानीय Memory:\n"
@@ -625,7 +625,7 @@ public class DeviWakeWordService extends Service
 
                         if (cloudAllowed) {
                             answer = generateVoiceCloudResponse(
-                                prefs, provider, systemPrompt, question
+                                prefs, systemPrompt, question
                             );
                         } else {
                             answer = "स्थानीय मॉडल अभी उपलब्ध नहीं है। "
@@ -683,7 +683,6 @@ public class DeviWakeWordService extends Service
 
     private String generateVoiceCloudResponse(
             SharedPreferences prefs,
-            int provider,
             String systemPrompt,
             String question
     ) throws Exception {
@@ -695,52 +694,20 @@ public class DeviWakeWordService extends Service
             throw new IllegalStateException("Cloud consent is not enabled");
         }
 
-        String keyName = provider == DeviApiProviderManager.OPENROUTER
-            ? "openrouter_key"
-            : provider == DeviApiProviderManager.GEMINI
-                ? "gemini_key" : "groq_key";
-
-        String modelName = provider == DeviApiProviderManager.OPENROUTER
-            ? prefs.getString("openrouter_model", "")
-            : provider == DeviApiProviderManager.GEMINI
-                ? prefs.getString("gemini_model", "")
-                : prefs.getString("groq_model", "");
-
-        String key = new DeviSecretStore(this).get(keyName);
+        String key = new DeviSecretStore(this).get("gemini_key");
         if (key == null || key.trim().isEmpty()) {
             throw new IllegalStateException(
-                "चुने हुए Provider की सुरक्षित API key उपलब्ध नहीं है।"
-            );
+                "Gemini API key उपलब्ध नहीं है। Settings में सेव करें।");
         }
 
-        DeviApiProviderManager manager = new DeviApiProviderManager();
-
-        if (modelName == null || modelName.trim().isEmpty()) {
-            String[] models = manager.fetchModels(provider, key.trim());
-            if (models == null || models.length == 0) {
-                throw new IllegalStateException("Provider पर कोई model उपलब्ध नहीं है।");
-            }
-
-            modelName = provider == DeviApiProviderManager.OPENROUTER
-                    && java.util.Arrays.asList(models).contains("openrouter/free")
-                ? "openrouter/free" : models[0];
-
-            String modelPreference = provider == DeviApiProviderManager.OPENROUTER
-                ? "openrouter_model"
-                : provider == DeviApiProviderManager.GEMINI
-                    ? "gemini_model" : "groq_model";
-
-            prefs.edit().putString(modelPreference, modelName).apply();
+        String modelName = DeviGeminiClient.normalizeModel(
+            prefs.getString("gemini_model", ""));
+        if (modelName.isEmpty()) {
+            throw new IllegalStateException("Gemini model Settings में चुनें।");
         }
 
-        return manager.generate(
-            provider,
-            key.trim(),
-            modelName.trim(),
-            systemPrompt,
-            question,
-            null
-        );
+        return new DeviGeminiClient().generate(
+            key.trim(), modelName, systemPrompt, question, null);
     }
 
     private boolean isConversationClosingPhrase(String spoken) {
@@ -845,69 +812,7 @@ public class DeviWakeWordService extends Service
         return "तुम Devi हो। सरल, स्वाभाविक हिंदी में उपयोगी जवाब दो।";
     }
 
-    private String requestOpenRouter(
-        String key,
-        String modelName,
-        String question,
-        String memoryContext
-    ) throws Exception {
-        URL url = new URL(
-            "https://openrouter.ai/api/v1/chat/completions"
-        );
-        HttpURLConnection connection =
-            (HttpURLConnection) url.openConnection();
 
-        connection.setRequestMethod("POST");
-        connection.setConnectTimeout(20000);
-        connection.setReadTimeout(90000);
-        connection.setDoOutput(true);
-        connection.setRequestProperty(
-            "Authorization", "Bearer " + key
-        );
-        connection.setRequestProperty(
-            "Content-Type", "application/json"
-        );
-
-        JSONObject body = new JSONObject();
-        body.put("model", modelName);
-
-        JSONArray messages = new JSONArray();
-
-        JSONObject system = new JSONObject();
-        system.put("role", "system");
-        system.put(
-            "content",
-            loadServiceMasterPrompt()
-                + "\n\nस्थानीय Memory:\n" + memoryContext
-        );
-        messages.put(system);
-
-        JSONObject user = new JSONObject();
-        user.put("role", "user");
-        user.put("content", question);
-        messages.put(user);
-
-        body.put("messages", messages);
-        body.put("max_tokens", 700);
-
-        try (OutputStream output = connection.getOutputStream()) {
-            output.write(body.toString().getBytes("UTF-8"));
-        }
-
-        String response = readServiceResponse(connection);
-        int code = connection.getResponseCode();
-        connection.disconnect();
-
-        if (code < 200 || code >= 300) {
-            throw new IOException("OpenRouter HTTP " + code);
-        }
-
-        return new JSONObject(response)
-            .getJSONArray("choices")
-            .getJSONObject(0)
-            .getJSONObject("message")
-            .getString("content");
-    }
 
     private String requestGemini(
         String key,

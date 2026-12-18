@@ -13,7 +13,7 @@ public final class DeviCentralMind {
     }
     private final Context context; private final SharedPreferences prefs;
     public DeviCentralMind(Context c) { context=c.getApplicationContext(); prefs=context.getSharedPreferences("devi_settings", Context.MODE_PRIVATE); }
-    public Decision decide(String input, boolean hasImage, int provider) {
+    public Decision decide(String input, boolean hasImage) {
         String q=input==null?"":input.trim().toLowerCase(Locale.ROOT);
         if (!hasImage && (q.equals("नमस्ते")||q.equals("हेलो")||q.equals("hello")||q.equals("hi")||q.equals("हाय")))
             return new Decision(Route.LOCAL_RULE,"स्थानीय अभिवादन","नमस्ते! मैं यहाँ हूँ। बताइए, कैसे मदद करूँ?");
