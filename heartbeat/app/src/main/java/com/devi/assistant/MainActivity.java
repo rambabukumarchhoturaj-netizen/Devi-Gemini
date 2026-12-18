@@ -356,9 +356,10 @@ public class MainActivity extends ComponentActivity {
                     answer = DeviToolRegistry.stripToolCall(answer);
                 }
 
+                final String finalAnswer = answer;
                 JSONObject payload = new JSONObject()
                     .put("ok", true)
-                    .put("response", answer)
+                    .put("response", finalAnswer)
                     .put("executable", false)
                     .put("executed", false);
 
@@ -368,11 +369,11 @@ public class MainActivity extends ComponentActivity {
 
                 try {
                     memoryDb.saveChat("आप", question, currentConversationId);
-                    memoryDb.saveChat("Devi", answer, currentConversationId);
+                    memoryDb.saveChat("Devi", finalAnswer, currentConversationId);
                 } catch (Exception ignored) { }
 
                 if (prefs.getBoolean("auto_voice_enabled", true)) {
-                    runOnUiThread(() -> speakAnswer(answer, requestId));
+                    runOnUiThread(() -> speakAnswer(finalAnswer, requestId));
                 }
             } catch (Exception e) {
                 String message = e.getMessage() == null
