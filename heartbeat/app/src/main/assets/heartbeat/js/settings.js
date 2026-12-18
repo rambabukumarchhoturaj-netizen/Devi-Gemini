@@ -4,6 +4,9 @@
  "use strict";
 
  let pendingSave = false;
+ let lastVoices = [];
+ let selectedVoice = "";
+ let voiceLanguage = "";
 
  function el(id){ return document.getElementById(id); }
 
@@ -36,6 +39,14 @@
    node.className = "devi-status-line " + statusClass(status);
  }
 
+ function setNote(id, text, error){
+   const node = el(id);
+   if(!node) return;
+   node.textContent = text || "";
+   node.className = "devi-status-line "
+     + (error ? "status-error" : "status-connected");
+ }
+
  function renderModels(models, selected){
    const list = el("geminiModels");
    if(!list) return;
@@ -46,8 +57,20 @@
      button.type = "button";
      button.className = "devi-model-option"
        + (model.id === selected ? " selected" : "");
-     button.textContent = (model.id === selected ? "✓ " : "")
+
+     const title = document.createElement("strong");
+     title.textContent = (model.id === selected ? "✓ " : "")
        + (model.name || model.id);
+     button.appendChild(title);
+
+     const meta = document.createElement("small");
+     meta.textContent = [
+       model.capabilities || "Capability unknown",
+       model.access || "Access unknown",
+       model.tier || ""
+     ].filter(Boolean).join(" · ");
+     button.appendChild(meta);
+
      button.title = model.id;
      button.onclick = ()=> bridgeCall("selectGeminiModel", model.id);
      list.appendChild(button);
@@ -58,6 +81,59 @@
      empty.className = "devi-status-line status-pending";
      empty.textContent = "कोई compatible text model नहीं मिला। Key सेव करके Models refresh करें।";
      list.appendChild(empty);
+   }
+ }
+
+ function voiceMatchesLanguage(voice){
+   if(!voiceLanguage) return true;
+   const lang = String(voice.language || "").toLowerCase();
+   return !lang || lang.indexOf(voiceLanguage) === 0 || lang.indexOf("multi") >= 0;
+ }
+
+ function renderVoices(){
+   const list = el("geminiVoices");
+   const note = el("geminiVoiceNote");
+   if(!list) return;
+
+   const visible = lastVoices.filter(voiceMatchesLanguage);
+   list.replaceChildren();
+
+   visible.forEach(voice=>{
+     const button = document.createElement("button");
+     button.type = "button";
+     button.className = "devi-model-option"
+       + (voice.id === selectedVoice ? " selected" : "");
+
+     const title = document.createElement("strong");
+     title.textContent = (voice.id === selectedVoice ? "✓ " : "")
+       + (voice.name || voice.id);
+     button.appendChild(title);
+
+     const detail = document.createElement("small");
+     detail.textContent = [voice.detail || "", voice.type || ""]
+       .filter(Boolean).join(" · ");
+     button.appendChild(detail);
+
+     button.onclick = ()=>{
+       bridgeCall("saveGeminiVoice", voice.id);
+       selectedVoice = voice.id;
+       renderVoices();
+     };
+     list.appendChild(button);
+   });
+
+   if(!visible.length){
+     const empty = document.createElement("div");
+     empty.className = "devi-status-line status-pending";
+     empty.textContent = "इस भाषा में कोई voice नहीं मिली। All चुनें या Voices refresh करें।";
+     list.appendChild(empty);
+   }
+
+   if(note){
+     note.textContent = (list.dataset.source === "live"
+       ? "Live Voice Library"
+       : "Documented prebuilt voice list (live catalog unavailable)")
+       + " · " + visible.length + " voices दिख रही हैं";
    }
  }
 
@@ -159,7 +235,13 @@
        + (data.model ? "status-connected" : "status-pending");
    }
 
+   lastVoices = data.voices || [];
+   selectedVoice = data.selectedVoice || selectedVoice || "";
+   const voiceList = el("geminiVoices");
+   if(voiceList) voiceList.dataset.source = data.voiceSource || "documented";
    renderModels(data.models, data.model);
+   renderVoices();
+   setStatus("geminiVoiceTestStatus", "Gemini TTS: ", data.voiceStatus);
    renderFeatures(data.features);
    renderPermissions(data.permissions);
  }
@@ -177,12 +259,7 @@
      applyState(data);
    }else if(data.type === "message"){
      if(data.error) pendingSave = false;
-     const note = el("geminiModelNote");
-     if(note){
-       note.textContent = data.text || "";
-       note.className = "devi-status-line "
-         + (data.error ? "status-error" : "status-connected");
-     }
+     setNote("geminiModelNote", data.text, data.error);
    }
  };
 
@@ -194,7 +271,8 @@
        voiceStatus:"Pending · Android bridge unavailable",
        permissions:{},
        features:[],
-       models:[]
+       models:[],
+       voices:[]
      });
    }
  }
@@ -223,6 +301,7 @@
         </div>
         <div class="devi-status-line" id="geminiChatStatus">Chat: …</div>
         <div class="devi-status-line" id="geminiVoiceStatus">Live Voice: …</div>
+
         <h3>Text chat models</h3>
         <div id="geminiModels" class="devi-model-list"></div>
         <div class="quick-actions">
@@ -230,6 +309,24 @@
           <button type="button" id="geminiDisconnect">✕ Key हटाएँ</button>
         </div>
         <div class="devi-status-line" id="geminiModelNote"></div>
+
+        <h3>Natural Voice</h3>
+        <p class="description">उपलब्धता API key/account access पर निर्भर है; API हर voice का free/paid tier नहीं बताती।</p>
+        <div class="quick-actions">
+          <button type="button" data-voice-lang="">All</button>
+          <button type="button" data-voice-lang="hi">हिंदी</button>
+          <button type="button" data-voice-lang="en">English</button>
+        </div>
+        <div id="geminiVoices" class="devi-model-list" data-source="documented"></div>
+        <div class="devi-status-line" id="geminiVoiceNote"></div>
+        <div class="quick-actions">
+          <button type="button" id="geminiRefreshVoices">↻ Voices</button>
+          <button type="button" id="geminiPreviewVoice">▶ Preview</button>
+          <button type="button" id="geminiStopVoice">⏹ Stop</button>
+        </div>
+        <div class="devi-status-line" id="geminiVoiceTestStatus"></div>
+        <p class="description">TTS input language अपने आप detect होती है; भाषा filter voice metadata के लिए है।</p>
+        <button type="button" id="geminiSaveAll">💾 Save Settings</button>
       </section>
 
       <section class="card devi-settings-card">
@@ -262,18 +359,14 @@
      const input = el("geminiKeyInput");
      const value = input ? input.value.trim() : "";
      if(!value){
-       const note = el("geminiModelNote");
-       if(note) note.textContent = "पहले API key लिखें।";
+       setNote("geminiModelNote", "पहले API key लिखें।", true);
        return;
      }
      pendingSave = true;
      if(bridgeCall("saveGeminiKey", value) === null){
        pendingSave = false;
-       const note = el("geminiModelNote");
-       if(note){
-         note.textContent = "Android bridge उपलब्ध नहीं है; key सेव नहीं हुई।";
-         note.className = "devi-status-line status-error";
-       }
+       setNote("geminiModelNote",
+         "Android bridge उपलब्ध नहीं है; key सेव नहीं हुई।", true);
      }
    };
 
@@ -290,7 +383,47 @@
      bridgeCall("clearGeminiKey");
    };
 
+   el("geminiRefreshVoices").onclick = ()=>{
+     bridgeCall("refreshGeminiVoices");
+   };
+
+   el("geminiPreviewVoice").onclick = ()=>{
+     if(!selectedVoice){
+       setNote("geminiVoiceTestStatus", "पहले voice चुनें।", true);
+       return;
+     }
+     setNote("geminiVoiceTestStatus", "Preview तैयार हो रही है…", false);
+     bridgeCall("previewGeminiVoice", selectedVoice);
+   };
+
+   el("geminiStopVoice").onclick = ()=>{
+     bridgeCall("stopGeminiVoicePreview");
+   };
+
+   document.querySelectorAll("[data-voice-lang]").forEach(button=>{
+     button.onclick = ()=>{
+       voiceLanguage = button.dataset.voiceLang || "";
+       renderVoices();
+     };
+   });
+
    el("featuresRefresh").onclick = requestState;
+
+   el("geminiSaveAll").onclick = ()=>{
+     const input = el("geminiKeyInput");
+     const value = input ? input.value.trim() : "";
+     if(value){
+       pendingSave = true;
+       if(bridgeCall("saveGeminiKey", value) === null){
+         pendingSave = false;
+         setNote("geminiModelNote",
+           "Android bridge उपलब्ध नहीं है; key सेव नहीं हुई।", true);
+         return;
+       }
+     }
+     bridgeCall("requestGeminiState");
+     setNote("geminiModelNote", "Settings saved · status refresh हो रहा है।", false);
+   };
 
    document.querySelectorAll("[data-permission]").forEach(button=>{
      button.onclick = ()=> bridgeCall(

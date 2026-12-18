@@ -19,11 +19,6 @@ public final class DeviGeminiClient {
     private static final String BASE_URL =
         "https://generativelanguage.googleapis.com/v1beta";
 
-    public static final String[] SUPPORTED_TTS_VOICES = {
-        "Kore", "Aoede", "Leda", "Achernar", "Sulafat", "Laomedeia"
-    };
-
-    /** HTTP status is kept so callers can distinguish auth/quota/model errors. */
     public static final class ApiException extends Exception {
         public final int code;
 
@@ -57,6 +52,35 @@ public final class DeviGeminiClient {
             throws Exception {
         return GeminiModelCatalog.filter(
             discoverModels(key), GeminiModelCatalog.Task.TEXT_TO_SPEECH);
+    }
+
+    /** Official Voices API (GET /v1beta/voices), paginated. */
+    public List<GeminiVoiceCatalog.Voice> discoverVoices(String key)
+            throws Exception {
+        String cleanKey = requireKey(key);
+        java.util.ArrayList<GeminiVoiceCatalog.Voice> all =
+            new java.util.ArrayList<>();
+        String pageToken = "";
+
+        for (int page = 0; page < 10; page++) {
+            String address = BASE_URL + "/voices?page_size=1000";
+            if (!pageToken.isEmpty()) {
+                address += "&page_token=" + Uri.encode(pageToken);
+            }
+            HttpURLConnection c = open(address, "GET", cleanKey);
+            try {
+                int code = c.getResponseCode();
+                String response = readBody(c);
+                requireSuccess(code, response, cleanKey);
+                all.addAll(GeminiVoiceCatalog.parse(response));
+                pageToken = new JSONObject(response)
+                    .optString("next_page_token", "");
+                if (pageToken.isEmpty()) break;
+            } finally {
+                c.disconnect();
+            }
+        }
+        return all;
     }
 
     public void testConnection(String key, String model) throws Exception {
@@ -172,13 +196,8 @@ public final class DeviGeminiClient {
         if (text == null || text.trim().isEmpty()) {
             throw new Exception("आवाज़ बनाने के लिए text खाली है।");
         }
-
-        boolean validVoice = false;
-        for (String voice : SUPPORTED_TTS_VOICES) {
-            if (voice.equals(voiceName)) { validVoice = true; break; }
-        }
-        if (!validVoice) {
-            throw new Exception("चुनी हुई Gemini voice सूची में उपलब्ध नहीं है।");
+        if (voiceName == null || voiceName.trim().isEmpty()) {
+            throw new Exception("पहले Settings में Natural Voice चुनें।");
         }
 
         List<GeminiModelCatalog.Model> ttsModels =
@@ -191,75 +210,107 @@ public final class DeviGeminiClient {
         for (GeminiModelCatalog.Model model : ttsModels) {
             try {
                 return generateTtsOnce(
-                    cleanKey, text.trim(), voiceName, model.id);
+                    cleanKey, text.trim(), voiceName.trim(), model.id);
             } catch (ApiException e) {
-                if (e.code != 404) throw e;
+                if (e.code != 404 && e.code != 400) throw e;
                 last = e;
             }
         }
-        throw new Exception("कोई Gemini TTS model काम नहीं कर पाया।"
+        throw new Exception("कोई Gemini TTS model इस voice के साथ काम नहीं कर पाया।"
             + (last == null ? "" : " " + last.getMessage()));
     }
 
     private JSONObject generateTtsOnce(String key, String text,
                                        String voiceName, String model)
             throws Exception {
-        String endpoint = BASE_URL + "/models/" + Uri.encode(model)
-            + ":generateContent";
+        String endpoint = BASE_URL + "/interactions";
         HttpURLConnection c = open(endpoint, "POST", key);
         try {
             c.setDoOutput(true);
             c.setRequestProperty(
                 "Content-Type", "application/json; charset=utf-8");
 
-            JSONObject voiceConfig = new JSONObject()
-                .put("prebuiltVoiceConfig",
-                    new JSONObject().put("voiceName", voiceName));
-            JSONObject generationConfig = new JSONObject()
-                .put("responseModalities", new JSONArray().put("AUDIO"))
-                .put("speechConfig",
-                    new JSONObject().put("voiceConfig", voiceConfig));
+            JSONObject textPart = new JSONObject()
+                .put("type", "text")
+                .put("text", text);
+            JSONObject userInput = new JSONObject()
+                .put("type", "user_input")
+                .put("content", new JSONArray().put(textPart));
 
             JSONObject body = new JSONObject()
-                .put("contents", new JSONArray().put(
-                    new JSONObject().put("parts", new JSONArray().put(
-                        new JSONObject().put("text", text)))))
-                .put("generationConfig", generationConfig);
+                .put("model", model)
+                .put("input", new JSONArray().put(userInput))
+                .put("response_format", new JSONObject().put("type", "audio"))
+                .put("generation_config", new JSONObject()
+                    .put("speech_config", new JSONArray().put(
+                        new JSONObject().put("voice", voiceName))));
 
             write(c, body.toString());
             int code = c.getResponseCode();
             String response = readBody(c);
             requireSuccess(code, response, key);
 
-            JSONArray candidates =
-                new JSONObject(response).optJSONArray("candidates");
-            if (candidates == null || candidates.length() == 0) {
-                throw new Exception("Gemini TTS ने कोई candidate नहीं लौटाया।");
-            }
+            JSONObject root = new JSONObject(response);
 
-            for (int i = 0; i < candidates.length(); i++) {
-                JSONObject candidate = candidates.optJSONObject(i);
-                JSONObject content = candidate == null
-                    ? null : candidate.optJSONObject("content");
-                JSONArray parts = content == null
-                    ? null : content.optJSONArray("parts");
-                if (parts == null) continue;
-
-                for (int j = 0; j < parts.length(); j++) {
-                    JSONObject part = parts.optJSONObject(j);
-                    JSONObject audio = part == null
-                        ? null : part.optJSONObject("inlineData");
-                    if (audio == null) continue;
-
-                    String data = audio.optString("data", "");
-                    String mimeType = audio.optString("mimeType", "");
-                    if (!data.isEmpty() && !mimeType.isEmpty()) {
+            // Documented Interactions response: steps[] -> model_output ->
+            // content[] -> audio data.
+            JSONArray steps = root.optJSONArray("steps");
+            if (steps != null) {
+                for (int i = steps.length() - 1; i >= 0; i--) {
+                    JSONObject step = steps.optJSONObject(i);
+                    if (step == null) continue;
+                    String stepType = step.optString("type", "");
+                    if (!stepType.isEmpty() && !"model_output".equals(stepType)) {
+                        continue;
+                    }
+                    JSONArray content = step.optJSONArray("content");
+                    if (content == null) continue;
+                    for (int j = content.length() - 1; j >= 0; j--) {
+                        JSONObject part = content.optJSONObject(j);
+                        if (part == null) continue;
+                        String data = part.optString("data", "");
+                        if (data.isEmpty()) continue;
+                        String partType = part.optString("type", "");
+                        if (!partType.isEmpty() && !"audio".equals(partType)) {
+                            continue;
+                        }
+                        String mime = part.optString("mime_type",
+                            part.optString("mimeType", "audio/wav"));
                         return new JSONObject()
                             .put("data", data)
-                            .put("mimeType", mimeType);
+                            .put("mimeType", mime)
+                            .put("model", model);
                     }
                 }
             }
+
+            // Compatibility with the older generateContent audio shape.
+            JSONArray candidates = root.optJSONArray("candidates");
+            if (candidates != null) {
+                for (int i = 0; i < candidates.length(); i++) {
+                    JSONObject candidate = candidates.optJSONObject(i);
+                    JSONObject content = candidate == null
+                        ? null : candidate.optJSONObject("content");
+                    JSONArray parts = content == null
+                        ? null : content.optJSONArray("parts");
+                    if (parts == null) continue;
+                    for (int j = 0; j < parts.length(); j++) {
+                        JSONObject part = parts.optJSONObject(j);
+                        JSONObject audio = part == null
+                            ? null : part.optJSONObject("inlineData");
+                        if (audio == null) continue;
+                        String data = audio.optString("data", "");
+                        String mimeType = audio.optString("mimeType", "");
+                        if (!data.isEmpty() && !mimeType.isEmpty()) {
+                            return new JSONObject()
+                                .put("data", data)
+                                .put("mimeType", mimeType)
+                                .put("model", model);
+                        }
+                    }
+                }
+            }
+
             throw new Exception("Gemini ने audio data नहीं लौटाया।");
         } finally {
             c.disconnect();

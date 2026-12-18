@@ -89,6 +89,10 @@ public class MainActivity extends ComponentActivity {
     private volatile String pendingLocationQuestion;
     private volatile boolean geminiConnectionVerified = false;
     private volatile java.util.List<GeminiModelCatalog.Model> discoveredTextModels;
+    private volatile java.util.List<GeminiVoiceCatalog.Voice> discoveredVoices;
+    private volatile boolean geminiTtsVerified = false;
+    private MediaPlayer geminiAnswerPlayer;
+    private File geminiAnswerFile;
 
     private final java.util.HashMap<View, float[]> normalActionPositions =
         new java.util.HashMap<>();
@@ -96,7 +100,7 @@ public class MainActivity extends ComponentActivity {
     private Bitmap selectedImage;
     private MediaPlayer voicePreviewPlayer;
     private File voicePreviewFile;
-    private int voicePreviewToken = 0;
+    private volatile int voicePreviewToken = 0;
     private SpeechRecognizer speechRecognizer;
     private boolean voiceLive = false;
     private boolean ttsReady = false;
@@ -539,6 +543,69 @@ public class MainActivity extends ComponentActivity {
         }
 
         @android.webkit.JavascriptInterface
+        public void refreshGeminiVoices() {
+            final String key = savedGeminiKey();
+            if (key.isEmpty()) {
+                sendGeminiMessage("पहले Gemini API key सेव करें।", true);
+                return;
+            }
+            sendGeminiState("Natural Voice list load हो रही है…");
+            apiCheckExecutor.execute(() -> {
+                try {
+                    java.util.List<GeminiVoiceCatalog.Voice> voices =
+                        providerManager.discoverVoices(key);
+                    discoveredVoices = voices;
+                    String saved = prefs.getString("gemini_tts_voice", "");
+                    String note;
+                    if (voices.isEmpty()) {
+                        note = "Voices API से कोई voice नहीं मिली; documented prebuilt list दिखाई जा रही है।";
+                    } else if (!saved.isEmpty()
+                            && GeminiVoiceCatalog.find(voices, saved) == null) {
+                        note = "Saved voice अब उपलब्ध नहीं है; नई voice चुनें।";
+                    } else {
+                        note = voices.size() + " voices मिलीं।";
+                    }
+                    sendGeminiState(note);
+                } catch (Exception e) {
+                    sendGeminiMessage("Voice list असफल: "
+                        + geminiErrorMessage(e), true);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void saveGeminiVoice(String voiceId) {
+            String id = voiceId == null ? "" : voiceId.trim();
+            if (id.isEmpty()) {
+                sendGeminiMessage("पहले voice चुनें।", true);
+                return;
+            }
+            java.util.List<GeminiVoiceCatalog.Voice> voices = discoveredVoices;
+            boolean found = voices != null
+                && GeminiVoiceCatalog.find(voices, id) != null;
+            if (!found && !GeminiVoiceCatalog.isDocumentedPrebuilt(id)) {
+                sendGeminiMessage("यह voice उपलब्ध सूची में नहीं है।", true);
+                return;
+            }
+            prefs.edit().putString("gemini_tts_voice", id).apply();
+            geminiTtsVerified = false;
+            sendGeminiState("Voice सेव हुई: " + id + " · अब Preview करें।");
+        }
+
+        @android.webkit.JavascriptInterface
+        public void previewGeminiVoice(String voiceId) {
+            previewGeminiVoiceOnDevice(voiceId);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void stopGeminiVoicePreview() {
+            runOnUiThread(() -> {
+                stopVoicePreview();
+                sendGeminiMessage("Voice preview बंद।", false);
+            });
+        }
+
+        @android.webkit.JavascriptInterface
         public void requestAppPermission(String permission) {
             final String which = permission == null
                 ? "" : permission.trim().toLowerCase(Locale.ROOT);
@@ -629,10 +696,40 @@ public class MainActivity extends ComponentActivity {
             for (GeminiModelCatalog.Model item : list) {
                 models.put(new JSONObject()
                     .put("id", item.id)
-                    .put("name", item.readableName()));
+                    .put("name", item.readableName())
+                    .put("capabilities", modelCapabilityLabel(item))
+                    .put("access", "Listed for this API key")
+                    .put("tier", "Account-dependent (API does not expose tier)"));
             }
         }
         data.put("models", models);
+
+        JSONArray voices = new JSONArray();
+        java.util.List<GeminiVoiceCatalog.Voice> voiceList = discoveredVoices;
+        boolean liveVoices = voiceList != null && !voiceList.isEmpty();
+        if (liveVoices) {
+            for (GeminiVoiceCatalog.Voice voice : voiceList) {
+                voices.put(new JSONObject()
+                    .put("id", voice.id)
+                    .put("name", voice.readableName())
+                    .put("language", voice.languageCode)
+                    .put("detail", voice.detailLabel())
+                    .put("type", voice.type));
+            }
+        } else {
+            for (String name : GeminiVoiceCatalog.DOCUMENTED_PREBUILT_VOICES) {
+                voices.put(new JSONObject()
+                    .put("id", name)
+                    .put("name", name)
+                    .put("language", "")
+                    .put("detail", "Documented prebuilt voice")
+                    .put("type", "prebuilt"));
+            }
+        }
+        data.put("voices", voices);
+        data.put("voiceSource", liveVoices ? "live" : "documented");
+        data.put("selectedVoice", prefs.getString("gemini_tts_voice", ""));
+        data.put("voiceStatus", geminiTtsStatusText());
 
         JSONArray features = new JSONArray();
         features.put(featureJson("Chat (WebView)", geminiApiStatusText(), "chat"));
@@ -937,7 +1034,11 @@ public class MainActivity extends ComponentActivity {
         }
         if (!geminiKeyReady()) return "Pending · Gemini API key";
         if (!geminiConnectionVerified) return "Pending · Gemini key saved, Test बाकी";
-        return "Connected · Android STT + Gemini AI";
+        String voice = prefs.getString("gemini_tts_voice", "");
+        if (geminiTtsVerified && voice != null && !voice.trim().isEmpty()) {
+            return "Connected · Android STT + Gemini AI + Gemini TTS";
+        }
+        return "Connected · Android STT + Gemini AI + Android TTS fallback";
     }
 
     private String locationStatusText() {
@@ -963,8 +1064,31 @@ public class MainActivity extends ComponentActivity {
     private String geminiTtsStatusText() {
         String voice = prefs.getString("gemini_tts_voice", "");
         if (!geminiKeyReady()) return "Pending · Gemini API key";
-        if (voice == null || voice.trim().isEmpty()) return "Pending · Voice चुनें";
+        if (voice == null || voice.trim().isEmpty()) {
+            return "Pending · Natural voice चुनें";
+        }
+        if (!geminiTtsVerified) return "Pending · Voice saved, Preview बाकी";
         return "Connected · Gemini TTS · " + voice;
+    }
+
+    private String modelCapabilityLabel(GeminiModelCatalog.Model model) {
+        StringBuilder out = new StringBuilder();
+        appendCapability(out, GeminiModelCatalog.supportsTask(
+            model, GeminiModelCatalog.Task.TEXT_CHAT), "Text chat");
+        appendCapability(out, GeminiModelCatalog.supportsTask(
+            model, GeminiModelCatalog.Task.TEXT_TO_SPEECH), "TTS / audio");
+        appendCapability(out, GeminiModelCatalog.supportsTask(
+            model, GeminiModelCatalog.Task.IMAGE_GENERATION), "Image");
+        appendCapability(out, GeminiModelCatalog.supportsTask(
+            model, GeminiModelCatalog.Task.EMBEDDING), "Embedding");
+        appendCapability(out, model.supports("countTokens"), "Token count");
+        return out.length() == 0 ? "Other" : out.toString();
+    }
+
+    private void appendCapability(StringBuilder out, boolean enabled, String name) {
+        if (!enabled) return;
+        if (out.length() > 0) out.append(" · ");
+        out.append(name);
     }
 
     private String localAiStatusText() {
@@ -1033,6 +1157,7 @@ public class MainActivity extends ComponentActivity {
                 speechRecognizer = null;
             }
             if (tts != null) tts.stop();
+            stopGeminiAnswerPlayback();
             status.setText("Voice Live बंद है।");
             return;
         }
@@ -1328,17 +1453,11 @@ public class MainActivity extends ComponentActivity {
                         (voiceLive && requestVoiceSessionId == voiceSessionId);
 
                     boolean autoRead = prefs.getBoolean("tts_auto_read", false);
-                    if (ttsReady && tts != null && requestSessionStillCurrent
-                            && (requestWasVoiceLive || autoRead)) {
+                    if (requestSessionStillCurrent && (requestWasVoiceLive || autoRead)) {
                         String spokenAnswer = finalSpokenAnswer;
                         voiceMind.saveVoiceContext("last_delivery_at",
                             String.valueOf(System.currentTimeMillis()));
-                        tts.speak(
-                            spokenAnswer,
-                            TextToSpeech.QUEUE_FLUSH,
-                            null,
-                            "devi_answer_" + requestVoiceSessionId
-                        );
+                        speakAnswer(spokenAnswer, requestVoiceSessionId);
                     } else if (requestWasVoiceLive && voiceLive
                             && requestVoiceSessionId == voiceSessionId) {
                         scheduleVoiceListening(requestVoiceSessionId, 500);
@@ -1705,6 +1824,181 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private void previewGeminiVoiceOnDevice(String voiceId) {
+        final String key = savedGeminiKey();
+        if (key.isEmpty()) {
+            sendGeminiMessage("पहले Gemini API key सेव करें।", true);
+            return;
+        }
+        final String voice = voiceId == null ? "" : voiceId.trim();
+        if (voice.isEmpty()) {
+            sendGeminiMessage("पहले voice चुनें।", true);
+            return;
+        }
+
+        sendGeminiMessage("Voice preview तैयार हो रही है…", false);
+        runOnUiThread(() -> {
+            stopVoicePreview();
+            final int token = voicePreviewToken;
+            apiCheckExecutor.execute(() -> {
+                try {
+                    String sample = "नमस्ते, मैं देवी हूँ। Hello, I am Devi.";
+                    JSONObject audio = providerManager.generateTts(key, sample, voice);
+                    byte[] bytes = Base64.decode(
+                        audio.getString("data"), Base64.DEFAULT);
+                    File file = writeGeminiAudioFile(bytes,
+                        audio.optString("mimeType", "audio/wav"),
+                        "devi-voice-");
+                    runOnUiThread(() -> {
+                        if (token != voicePreviewToken) {
+                            file.delete();
+                            return;
+                        }
+                        try {
+                            voicePreviewFile = file;
+                            voicePreviewPlayer = new MediaPlayer();
+                            voicePreviewPlayer.setDataSource(file.getAbsolutePath());
+                            voicePreviewPlayer.prepare();
+                            voicePreviewPlayer.start();
+                            geminiTtsVerified = true;
+                            sendGeminiMessage("Voice preview चल रही है · " + voice, false);
+                            sendGeminiState(null);
+                        } catch (Exception e) {
+                            file.delete();
+                            geminiTtsVerified = false;
+                            sendGeminiMessage("Audio playback असफल: "
+                                + geminiErrorMessage(e), true);
+                        }
+                    });
+                } catch (Exception e) {
+                    geminiTtsVerified = false;
+                    sendGeminiMessage("Voice preview असफल: "
+                        + geminiErrorMessage(e), true);
+                }
+            });
+        });
+    }
+
+    private File writeGeminiAudioFile(byte[] audio, String mimeType, String prefix)
+            throws Exception {
+        if (audio == null || audio.length == 0) {
+            throw new Exception("Audio data खाली है।");
+        }
+        String mime = mimeType == null ? "" : mimeType.toLowerCase(Locale.US);
+        boolean pcm = mime.contains("l16") || mime.contains("pcm");
+
+        File file = File.createTempFile(prefix, ".wav", getCacheDir());
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            if (pcm) writeWavHeader(out, audio.length, 24000, 1, 16);
+            out.write(audio);
+        }
+        return file;
+    }
+
+    private void writeWavHeader(OutputStream out, int dataLength,
+                                int sampleRate, int channels, int bits)
+            throws Exception {
+        int byteRate = sampleRate * channels * bits / 8;
+        int blockAlign = channels * bits / 8;
+        java.nio.ByteBuffer header = java.nio.ByteBuffer.allocate(44)
+            .order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        header.put("RIFF".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        header.putInt(36 + dataLength);
+        header.put("WAVE".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        header.put("fmt ".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        header.putInt(16);
+        header.putShort((short) 1);
+        header.putShort((short) channels);
+        header.putInt(sampleRate);
+        header.putInt(byteRate);
+        header.putShort((short) blockAlign);
+        header.putShort((short) bits);
+        header.put("data".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        header.putInt(dataLength);
+        out.write(header.array());
+    }
+
+    private void speakAnswer(String text, int sessionId) {
+        final String voice = prefs.getString("gemini_tts_voice", "");
+        final String key = savedGeminiKey();
+
+        if (!voice.isEmpty() && !key.isEmpty()) {
+            status.setText("Gemini Natural Voice तैयार हो रही है...");
+            apiCheckExecutor.execute(() -> {
+                try {
+                    JSONObject audio =
+                        providerManager.generateTts(key, text, voice);
+                    byte[] bytes = Base64.decode(
+                        audio.getString("data"), Base64.DEFAULT);
+                    File file = writeGeminiAudioFile(bytes,
+                        audio.optString("mimeType", "audio/wav"),
+                        "devi-answer-");
+                    runOnUiThread(() -> playGeminiAnswer(file, sessionId, text));
+                } catch (Exception e) {
+                    runOnUiThread(() -> {
+                        geminiTtsVerified = false;
+                        status.setText("Gemini Voice unavailable: "
+                            + geminiErrorMessage(e)
+                            + " · Android TTS fallback");
+                        speakWithAndroidTts(text, sessionId);
+                    });
+                }
+            });
+            return;
+        }
+        speakWithAndroidTts(text, sessionId);
+    }
+
+    private void speakWithAndroidTts(String text, int sessionId) {
+        if (ttsReady && tts != null) {
+            tts.speak(text, TextToSpeech.QUEUE_FLUSH, null,
+                "devi_answer_" + sessionId);
+        } else if (voiceLive && sessionId == voiceSessionId) {
+            scheduleVoiceListening(sessionId, 500);
+        }
+    }
+
+    private void playGeminiAnswer(File file, int sessionId, String fallbackText) {
+        stopGeminiAnswerPlayback();
+        try {
+            geminiAnswerFile = file;
+            geminiAnswerPlayer = new MediaPlayer();
+            geminiAnswerPlayer.setDataSource(file.getAbsolutePath());
+            geminiAnswerPlayer.prepare();
+            geminiAnswerPlayer.setOnCompletionListener(player -> {
+                stopGeminiAnswerPlayback();
+                if (voiceLive && sessionId == voiceSessionId) {
+                    scheduleVoiceListening(sessionId, 500);
+                }
+            });
+            geminiAnswerPlayer.setOnErrorListener((player, what, extra) -> {
+                stopGeminiAnswerPlayback();
+                speakWithAndroidTts(fallbackText, sessionId);
+                return true;
+            });
+            geminiAnswerPlayer.start();
+            geminiTtsVerified = true;
+        } catch (Exception e) {
+            stopGeminiAnswerPlayback();
+            status.setText("Gemini audio playback असफल · Android TTS fallback");
+            speakWithAndroidTts(fallbackText, sessionId);
+        }
+    }
+
+    private void stopGeminiAnswerPlayback() {
+        if (geminiAnswerPlayer != null) {
+            try { geminiAnswerPlayer.setOnCompletionListener(null); } catch (Exception ignored) { }
+            try { geminiAnswerPlayer.setOnErrorListener(null); } catch (Exception ignored) { }
+            try { geminiAnswerPlayer.stop(); } catch (Exception ignored) { }
+            try { geminiAnswerPlayer.release(); } catch (Exception ignored) { }
+            geminiAnswerPlayer = null;
+        }
+        if (geminiAnswerFile != null) {
+            try { geminiAnswerFile.delete(); } catch (Exception ignored) { }
+            geminiAnswerFile = null;
+        }
+    }
+
 
 
 
@@ -1727,6 +2021,7 @@ public class MainActivity extends ComponentActivity {
             if (tts != null) {
                 tts.stop();
             }
+            stopGeminiAnswerPlayback();
 
             if (status != null) {
                 status.setText("Voice Live बंद है। दोबारा शुरू करने के लिए Voice दबाएँ।");
@@ -1745,6 +2040,7 @@ public class MainActivity extends ComponentActivity {
         voiceSessionId++;
         if (speechRecognizer != null) speechRecognizer.destroy();
         if (tts != null) tts.shutdown();
+        stopGeminiAnswerPlayback();
         executor.shutdownNow();
         if (heartbeatWebView != null) {
             heartbeatWebView.removeJavascriptInterface("HeartbeatChat");

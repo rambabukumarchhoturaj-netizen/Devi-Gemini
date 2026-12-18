@@ -96,13 +96,16 @@ public final class GeminiModelCatalog {
         if (task == Task.EMBEDDING) {
             return model.supports("embedContent") || isEmbeddingId(model.id);
         }
+        // TTS uses the speech/interactions endpoint; the TTS model family is
+        // the authoritative capability signal there.
+        if (task == Task.TEXT_TO_SPEECH) {
+            return isTtsId(model.id);
+        }
         if (!model.supports("generateContent")) return false;
 
         switch (task) {
             case TEXT_CHAT:
                 return isTextChatId(model.id);
-            case TEXT_TO_SPEECH:
-                return isTtsId(model.id);
             case IMAGE_GENERATION:
                 return isImageId(model.id);
             default:
