@@ -1394,9 +1394,7 @@ body:has(#content > .free-card) #content{
   padding:8px 12px 8px;
 }
 
-body:has(#content > .free-card) .chat-preview{
-  display:none!important;
-}
+/* Home keeps the chat panel visible; chat-only layout applies to Chat page only. */
 
 body:has(#content > .free-card) .free-card{
   padding:8px 12px;
@@ -1536,6 +1534,33 @@ body:has(#content > .free-card) .persona-card select{
 
   body:has(#content > .free-card) .info-card{
     padding:7px 5px;
+  }
+}
+
+/* Landscape phones: keep Home cards and chat usable without clipping */
+@media (orientation:landscape) and (max-height:520px){
+  body:has(#content > .free-card) .heart-area{
+    height:96px;
+  }
+
+  body:has(#content > .free-card) .heart-orb{
+    width:76px;
+    height:76px;
+  }
+
+  body:has(#content > .free-card) .heart-core{
+    width:54px;
+    height:54px;
+    font-size:28px;
+  }
+
+  body:has(#content > .free-card) .heartbeat{
+    top:26px;
+    height:70px;
+  }
+
+  body:has(#content > .free-card) .chat-preview .messages{
+    max-height:120px;
   }
 }
 
@@ -1935,7 +1960,7 @@ body.heartbeat-chat-only #content {
     overflow: hidden;
 }
 
-body.heartbeat-chat-only #content > :not(.chat-preview) {
+body.heartbeat-chat-only #content > :not(.chat-preview):not(.devi-chat-screen) {
     display: none !important;
 }
 
@@ -1951,6 +1976,33 @@ body.heartbeat-chat-only #content > .chat-preview {
     margin: 0;
     padding: 8px;
     overflow: hidden;
+}
+
+body.heartbeat-chat-only #content > .devi-chat-screen {
+    display: flex !important;
+    flex: 1 1 auto;
+    flex-direction: column;
+    width: 100%;
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    max-height: 100%;
+    padding: 0 8px 8px;
+    overflow: hidden;
+}
+
+body.heartbeat-chat-only .devi-chat-page-body {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+
+body.heartbeat-chat-only .devi-chat-page-panel {
+    display: flex !important;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
 }
 
 body.heartbeat-chat-only #messages {

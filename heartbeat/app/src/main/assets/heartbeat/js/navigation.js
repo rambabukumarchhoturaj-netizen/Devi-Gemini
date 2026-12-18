@@ -6,28 +6,36 @@
 
  if(!content || !sidebar) return;
 
- document.body.classList.add("devi-home-active");
+ // Home nodes are moved in and out of #content, never cloned or re-rendered.
+ // Moving a node keeps every listener attached by the chat, attachment and
+ // voice modules intact.
+ const homeNodes = Array.from(content.childNodes);
+ let homeAttached = true;
+ let history = [];
 
- // Home Capsule controls visibility of the bottom navigation.
- function syncHomeNavigation(){
-   const isHome = !!content.querySelector("#deviHomeCapsule");
-   const nav = document.querySelector(".bottom-nav");
+ // Single source of truth for Home mode: the body class drives the capsule,
+ // the bottom navigation and the chat-only layout through CSS only.
+ function setHomeState(isHome){
    document.body.classList.toggle("devi-home-active", isHome);
-   if(nav){
-     nav.hidden = !isHome;
-     nav.style.setProperty("display", isHome ? "flex" : "none", "important");
-     nav.style.setProperty("visibility", isHome ? "visible" : "hidden", "important");
-     nav.style.setProperty("opacity", isHome ? "1" : "0", "important");
-     nav.style.setProperty("pointer-events", isHome ? "auto" : "none", "important");
-   }
+   if(isHome) document.body.classList.remove("heartbeat-chat-only");
  }
 
- const homeNavigationObserver = new MutationObserver(syncHomeNavigation);
- homeNavigationObserver.observe(content, {childList:true, subtree:true});
- syncHomeNavigation();
+ function detachHome(){
+   if(!homeAttached) return;
+   homeNodes.forEach(node => {
+     if(node.parentNode) node.parentNode.removeChild(node);
+   });
+   homeAttached = false;
+ }
 
- const originalHome = content.innerHTML.replace(/<section class="chat-preview">[\s\S]*?<\/section>/, "");
- let history = [];
+ function restoreHome(){
+   if(homeAttached) return;
+   content.replaceChildren();
+   homeNodes.forEach(node => content.appendChild(node));
+   homeAttached = true;
+ }
+
+ setHomeState(true);
 
  const overlay = document.createElement("div");
  overlay.id = "sidebarOverlay";
@@ -54,15 +62,8 @@
  window.goHome = function(){
    history = [];
    window.closeSidebar();
-   document.body.classList.add("devi-home-active");
-   const bottomNavHome = document.querySelector(".bottom-nav");
-   if(bottomNavHome){
-     bottomNavHome.hidden = false;
-     bottomNavHome.style.setProperty("display", "flex", "important");
-     bottomNavHome.style.setProperty("visibility", "visible", "important");
-     bottomNavHome.style.setProperty("opacity", "1", "important");
-   }
-   content.innerHTML = originalHome;
+   restoreHome();
+   setHomeState(true);
    title.textContent = "Devi";
    window.dispatchEvent(new Event("devi-home-restored"));
  };
@@ -75,14 +76,10 @@
      return;
    }
 
-   document.body.classList.remove("devi-home-active");
-   const bottomNavPage = document.querySelector(".bottom-nav");
-   if(bottomNavPage){
-     bottomNavPage.hidden = true;
-     bottomNavPage.style.setProperty("display", "none", "important");
-     bottomNavPage.style.setProperty("visibility", "hidden", "important");
-     bottomNavPage.style.setProperty("opacity", "0", "important");
-   }
+   detachHome();
+   setHomeState(false);
+   // Chat-only layout is a dedicated Chat page state, never the app default.
+   document.body.classList.toggle("heartbeat-chat-only", name === "Chat");
 
    if(!fromBack){
      history.push(name);

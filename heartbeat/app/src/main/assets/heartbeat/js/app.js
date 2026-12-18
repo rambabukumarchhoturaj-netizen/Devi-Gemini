@@ -12,18 +12,7 @@ menuItems.forEach(name=>{
  b.className = "menu-item";
  b.textContent = "✦  " + name + "   ›";
  b.onclick = ()=>{
-   if(name === "Settings"){
-     document.body.classList.remove("devi-home-active");
-     const nav = document.querySelector(".bottom-nav");
-     if(nav){
-       nav.hidden = true;
-       nav.style.setProperty("display", "none", "important");
-       nav.style.setProperty("visibility", "hidden", "important");
-       nav.style.setProperty("opacity", "0", "important");
-     }
-   }
    window.openPage(name);
-
  };
  menu.appendChild(b);
 });
