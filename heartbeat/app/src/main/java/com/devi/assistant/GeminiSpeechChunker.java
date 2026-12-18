@@ -59,7 +59,7 @@ public final class GeminiSpeechChunker {
             if (word.isEmpty()) continue;
 
             if (word.length() > limit) {
-                flush(out, current);
+                flushWords(out, current);
                 for (int start = 0; start < word.length(); start += limit) {
                     out.add(word.substring(
                         start, Math.min(word.length(), start + limit)));
@@ -72,15 +72,15 @@ public final class GeminiSpeechChunker {
             } else if (current.length() + 1 + word.length() <= limit) {
                 current.append(' ').append(word);
             } else {
-                flush(out, current);
+                flushWords(out, current);
                 current.append(word);
             }
         }
-        flush(out, current);
+        flushWords(out, current);
         return out;
     }
 
-    private static void flush(List<String> out, StringBuilder current) {
+    private static void flushWords(List<String> out, StringBuilder current) {
         if (current.length() == 0) return;
         out.add(current.toString().trim());
         current.setLength(0);
