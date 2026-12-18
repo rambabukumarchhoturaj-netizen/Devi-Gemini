@@ -94,11 +94,8 @@ public class MainActivity extends ComponentActivity {
     private static final int REQ_GALLERY = 102;
     private static final int REQ_AUDIO_PERMISSION = 103;
     private static final int REQ_WAKE_WORD_PERMISSION = 106;
-    private static final int REQ_HOME_PHOTOS = 107;
     private static final int REQ_LOCATION = 109;
     private static final int REQ_APP_PERMISSION = 110;
-    private static final int MAX_UPLOADED_HOME_PHOTOS = 20;
-
     private EditText openRouterKey, geminiKey, groqKey, questionInput;
     private EditText openRouterModelInput, geminiModelInput, groqModelInput;
     private LinearLayout openRouterSettingsSection, geminiSettingsSection, groqSettingsSection;
@@ -112,10 +109,6 @@ public class MainActivity extends ComponentActivity {
     private FrameLayout pageHost;
     private LinearLayout heartbeatPage;
     private WebView heartbeatWebView;
-    private LinearLayout launcherScreenTabs;
-    private GridLayout launcherAppGrid;
-    private int launcherScreenCount = 1;
-    private int activeLauncherScreen = 0;
     private TextView voiceAssistantStatus;
     private Button voiceAssistantToggle;
     private WebView workspaceWebView;
@@ -164,11 +157,6 @@ public class MainActivity extends ComponentActivity {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final ExecutorService apiCheckExecutor = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
-    private final ArrayList<String> builtInHomePhotos = new ArrayList<>();
-    private final ArrayList<File> uploadedHomePhotos = new ArrayList<>();
-    private boolean hasHomeResumed = false;
-    private boolean homeBackgrounded = false;
-    private boolean suppressHomeRotationOnResume = false;
     private Button wakeWordToggleButton;
     private TextView wakeWordStatus;
     private final ExecutorService wakeWordSetupExecutor =
@@ -219,9 +207,6 @@ public class MainActivity extends ComponentActivity {
         }
         buildScreen();
         initSpeechAndTts();
-        loadSettings();
-        loadHomePhotoCollections();
-        applySavedHomePhoto();
     }
 
     private GradientDrawable rounded(int color, int stroke) {
@@ -432,343 +417,8 @@ public class MainActivity extends ComponentActivity {
 
 
 
-    private File getUploadedHomePhotoDirectory() {
-        File dir = new File(getFilesDir(), "devi_uploaded_photos");
-        if (!dir.exists()) dir.mkdirs();
-        return dir;
-    }
-
-    private void loadHomePhotoCollections() {
-        builtInHomePhotos.clear();
-        uploadedHomePhotos.clear();
-
-        try {
-            String[] names = getAssets().list("devi_photos");
-            if (names != null) {
-                for (String name : names) {
-                    String lower = name.toLowerCase(Locale.ROOT);
-                    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")
-                            || lower.endsWith(".png") || lower.endsWith(".webp")) {
-                        builtInHomePhotos.add(name);
-                    }
-                }
-            }
-            Collections.sort(builtInHomePhotos,
-                String.CASE_INSENSITIVE_ORDER);
-        } catch (Exception e) {
-            android.util.Log.e("DeviPhotos", "Built-in photo listing failed", e);
-        }
-
-        File[] files = getUploadedHomePhotoDirectory().listFiles();
-        if (files != null) {
-            for (File file : files) {
-                if (file.isFile() && file.getName().endsWith(".photo")) {
-                    uploadedHomePhotos.add(file);
-                }
-            }
-        }
-        Collections.sort(uploadedHomePhotos,
-            (a, b) -> a.getName().compareToIgnoreCase(b.getName()));
-    }
-
-    private ArrayList<String> getHomePhotoSequence() {
-        ArrayList<String> sequence = new ArrayList<>();
-        String mode = prefs.getString("home_photo_mode", "combined");
-
-        if ("builtin".equals(mode) || "combined".equals(mode)) {
-            for (String name : builtInHomePhotos) {
-                sequence.add("builtin:" + name);
-            }
-        }
-        if ("uploaded".equals(mode) || "combined".equals(mode)) {
-            for (File file : uploadedHomePhotos) {
-                sequence.add("uploaded:" + file.getName());
-            }
-        }
-
-        if (sequence.isEmpty()) {
-            for (String name : builtInHomePhotos) {
-                sequence.add("builtin:" + name);
-            }
-        }
-        if (sequence.isEmpty()) {
-            for (File file : uploadedHomePhotos) {
-                sequence.add("uploaded:" + file.getName());
-            }
-        }
-        return sequence;
-    }
-
-    private void applySavedHomePhoto() {
-        int index = prefs.getInt("home_photo_index", -1);
-        ArrayList<String> sequence = getHomePhotoSequence();
-        if (index >= 0 && index < sequence.size()) {
-            displayHomePhoto(sequence.get(index));
-        }
-    }
-
-    private void advanceHomePhoto() {
-        ArrayList<String> sequence = getHomePhotoSequence();
-        if (sequence.isEmpty()) {
-            Toast.makeText(this, "कोई Home फोटो उपलब्ध नहीं है।",
-                Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        int oldIndex = prefs.getInt("home_photo_index", -1);
-        int nextIndex = (oldIndex + 1) % sequence.size();
-
-        prefs.edit()
-            .putInt("home_photo_index", nextIndex)
-            .putString("home_photo_current", sequence.get(nextIndex))
-            .apply();
-
-        displayHomePhoto(sequence.get(nextIndex));
-    }
-
-    private final class HomePhotoFrame extends FrameLayout {
-        private final ImageView photoView;
-        private final Matrix photoMatrix = new Matrix();
-        private final ScaleGestureDetector scaleDetector;
-        private Bitmap photoBitmap;
-        private float zoom = 1f;
-        private float panX = 0f;
-        private float panY = 0f;
-        private float lastX;
-        private float lastY;
-        private float downX;
-        private float downY;
-        private long downTime;
-        private boolean dragging;
-        private final int touchSlop;
-
-        HomePhotoFrame(android.content.Context context) {
-            super(context);
-            setClipChildren(true);
-            setClipToPadding(true);
-
-            photoView = new ImageView(context);
-            photoView.setScaleType(ImageView.ScaleType.MATRIX);
-            photoView.setAlpha(1.0f);
-            addView(photoView, new FrameLayout.LayoutParams(-1, -1));
-
-            touchSlop = android.view.ViewConfiguration
-                .get(context).getScaledTouchSlop();
-
-            scaleDetector = new ScaleGestureDetector(
-                context,
-                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
-                    @Override
-                    public boolean onScale(ScaleGestureDetector detector) {
-                        zoom = Math.max(1f, Math.min(4f,
-                            zoom * detector.getScaleFactor()));
-                        updatePhotoMatrix();
-                        return true;
-                    }
-                }
-            );
-        }
-
-        void setPhoto(Bitmap bitmap) {
-            photoBitmap = bitmap;
-            photoView.setImageBitmap(bitmap);
-            zoom = 1f;
-            panX = 0f;
-            panY = 0f;
-            post(this::updatePhotoMatrix);
-        }
-
-        private void updatePhotoMatrix() {
-            if (photoBitmap == null || getWidth() <= 0 || getHeight() <= 0) {
-                return;
-            }
-
-            float base = Math.max(
-                (float) getWidth() / photoBitmap.getWidth(),
-                (float) getHeight() / photoBitmap.getHeight()
-            );
-            float scale = base * zoom;
-            float imageWidth = photoBitmap.getWidth() * scale;
-            float imageHeight = photoBitmap.getHeight() * scale;
-
-            float minX = getWidth() - imageWidth;
-            float minY = getHeight() - imageHeight;
-            float x = Math.max(minX, Math.min(0f,
-                (getWidth() - imageWidth) / 2f + panX));
-            float y = Math.max(minY, Math.min(0f,
-                (getHeight() - imageHeight) / 2f + panY));
-
-            panX = x - (getWidth() - imageWidth) / 2f;
-            panY = y - (getHeight() - imageHeight) / 2f;
-
-            photoMatrix.reset();
-            photoMatrix.setScale(scale, scale);
-            photoMatrix.postTranslate(x, y);
-            photoView.setImageMatrix(photoMatrix);
-        }
-
-        @Override
-        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
-            super.onSizeChanged(w, h, oldw, oldh);
-            updatePhotoMatrix();
-        }
-
-        @Override
-        public boolean onInterceptTouchEvent(MotionEvent event) {
-            int action = event.getActionMasked();
-
-            if (action == MotionEvent.ACTION_DOWN) {
-                downX = lastX = event.getX();
-                downY = lastY = event.getY();
-                downTime = event.getEventTime();
-                dragging = false;
-                return false;
-            }
-
-            if (action == MotionEvent.ACTION_POINTER_DOWN) {
-                return true;
-            }
-
-            if (action == MotionEvent.ACTION_MOVE
-                    && event.getPointerCount() == 1
-                    && event.getEventTime() - downTime >= 500
-                    && Math.hypot(event.getX() - downX,
-                                  event.getY() - downY) > touchSlop) {
-                dragging = true;
-                lastX = event.getX();
-                lastY = event.getY();
-                return true;
-            }
-
-            return dragging;
-        }
-
-        @Override
-        public boolean onTouchEvent(MotionEvent event) {
-            scaleDetector.onTouchEvent(event);
-            int action = event.getActionMasked();
-
-            if (action == MotionEvent.ACTION_DOWN) {
-                lastX = event.getX();
-                lastY = event.getY();
-                return true;
-            }
-
-            if (action == MotionEvent.ACTION_MOVE) {
-                if (!scaleDetector.isInProgress()
-                        && event.getPointerCount() == 1) {
-                    float dx = event.getX() - lastX;
-                    float dy = event.getY() - lastY;
-                    panX += dx;
-                    panY += dy;
-                    updatePhotoMatrix();
-                }
-                lastX = event.getX();
-                lastY = event.getY();
-                return true;
-            }
-
-            if (action == MotionEvent.ACTION_UP
-                    || action == MotionEvent.ACTION_CANCEL) {
-                dragging = false;
-                return true;
-            }
-            return true;
-        }
-    }
-
-    private void displayHomePhoto(String token) {
-        if (homePhotoFrame == null || token == null) return;
-
-        Bitmap bitmap = null;
-        try {
-            if (token.startsWith("builtin:")) {
-                String name = token.substring("builtin:".length());
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inSampleSize = 2;
-                try (InputStream in =
-                        getAssets().open("devi_photos/" + name)) {
-                    bitmap = BitmapFactory.decodeStream(in, null, options);
-                }
-            } else if (token.startsWith("uploaded:")) {
-                String name = token.substring("uploaded:".length());
-                File file = new File(getUploadedHomePhotoDirectory(), name);
-                if (file.isFile()) {
-                    BitmapFactory.Options options = new BitmapFactory.Options();
-                    options.inSampleSize = 2;
-                    bitmap = BitmapFactory.decodeFile(file.getAbsolutePath(), options);
-                }
-            }
-
-            if (bitmap != null) {
-                homePhotoFrame.setPhoto(bitmap);
-            }
-        } catch (Exception e) {
-            android.util.Log.e("DeviPhotos", "Could not display " + token, e);
-        }
-    }
 
 
-
-
-
-    private int importHomePhotos(Intent data) {
-        int imported = 0;
-        int remaining = MAX_UPLOADED_HOME_PHOTOS - uploadedHomePhotos.size();
-        if (remaining <= 0) {
-            Toast.makeText(this, "Uploaded Photo Library में 20 फोटो पहले से हैं।",
-                Toast.LENGTH_LONG).show();
-            return 0;
-        }
-
-        ArrayList<Uri> selected = new ArrayList<>();
-        ClipData clip = data.getClipData();
-        if (clip != null) {
-            for (int i = 0; i < clip.getItemCount(); i++) {
-                Uri uri = clip.getItemAt(i).getUri();
-                if (uri != null) selected.add(uri);
-            }
-        } else if (data.getData() != null) {
-            selected.add(data.getData());
-        }
-
-        for (Uri uri : selected) {
-            if (imported >= remaining) break;
-            File destination = new File(
-                getUploadedHomePhotoDirectory(),
-                "home_" + System.currentTimeMillis() + "_"
-                    + imported + ".photo"
-            );
-
-            try (InputStream in = getContentResolver().openInputStream(uri);
-                 OutputStream out = new java.io.FileOutputStream(destination)) {
-                if (in == null) continue;
-                byte[] buffer = new byte[16384];
-                int count;
-                while ((count = in.read(buffer)) != -1) {
-                    out.write(buffer, 0, count);
-                }
-                if (destination.length() > 0) {
-                    imported++;
-                } else {
-                    destination.delete();
-                }
-            } catch (Exception e) {
-                destination.delete();
-                android.util.Log.e("DeviPhotos", "Photo import failed", e);
-            }
-        }
-
-        loadHomePhotoCollections();
-        if (imported > 0) {
-            prefs.edit().putString("home_photo_mode", "combined").apply();
-            advanceHomePhoto();
-        }
-        Toast.makeText(this,
-            imported + " फोटो Devi Library में जोड़ी गईं।",
-            Toast.LENGTH_LONG).show();
-        return imported;
-    }
 
 
 
@@ -1451,279 +1101,21 @@ public class MainActivity extends ComponentActivity {
             new FrameLayout.LayoutParams(-1, -1));
     }
 
-    private void saveLauncherScreenCount() {
-        prefs.edit()
-            .putInt("devi_launcher_screen_count", launcherScreenCount)
-            .putInt("devi_launcher_active_screen", activeLauncherScreen)
-            .apply();
-    }
 
-    private String launcherScreenKey(int screen) {
-        return "devi_launcher_apps_" + screen;
-    }
 
-    private JSONArray getLauncherPackages(int screen) {
-        try {
-            return new JSONArray(prefs.getString(
-                launcherScreenKey(screen), "[]"));
-        } catch (Exception e) {
-            return new JSONArray();
-        }
-    }
 
-    private void saveLauncherPackages(int screen, JSONArray packages) {
-        prefs.edit().putString(
-            launcherScreenKey(screen), packages.toString()).apply();
-    }
 
-    private void reorderLauncherApps(String draggedPackage, String targetPackage) {
-        JSONArray old = getLauncherPackages(activeLauncherScreen);
-        ArrayList<String> items = new ArrayList<>();
-        for (int i = 0; i < old.length(); i++) {
-            String value = old.optString(i, "");
-            if (!value.isEmpty()) items.add(value);
-        }
 
-        int from = items.indexOf(draggedPackage);
-        int to = items.indexOf(targetPackage);
-        if (from < 0 || to < 0 || from == to) return;
 
-        String moved = items.remove(from);
-        items.add(Math.min(to, items.size()), moved);
 
-        JSONArray updated = new JSONArray();
-        for (String item : items) updated.put(item);
-        saveLauncherPackages(activeLauncherScreen, updated);
-        refreshLauncherPage();
-    }
 
-    private void moveLauncherPackageToScreen(
-        String packageName, int sourceScreen, int targetScreen
-    ) {
-        if (targetScreen < 0 || targetScreen >= launcherScreenCount
-                || sourceScreen == targetScreen) return;
 
-        JSONArray target = getLauncherPackages(targetScreen);
-        for (int i = 0; i < target.length(); i++) {
-            if (packageName.equals(target.optString(i))) {
-                Toast.makeText(this, "यह ऐप उस स्क्रीन पर पहले से है।",
-                    Toast.LENGTH_SHORT).show();
-                return;
-            }
-        }
 
-        JSONArray source = getLauncherPackages(sourceScreen);
-        JSONArray updatedSource = new JSONArray();
-        boolean found = false;
-        for (int i = 0; i < source.length(); i++) {
-            String value = source.optString(i, "");
-            if (packageName.equals(value)) found = true;
-            else updatedSource.put(value);
-        }
-        if (!found) return;
 
-        target.put(packageName);
-        saveLauncherPackages(sourceScreen, updatedSource);
-        saveLauncherPackages(targetScreen, target);
-        activeLauncherScreen = targetScreen;
-        saveLauncherScreenCount();
-        refreshLauncherPage();
 
-        Toast.makeText(this, "ऐप Screen " + (targetScreen + 1)
-            + " में भेज दिया गया।", Toast.LENGTH_SHORT).show();
-    }
 
-    private void attachLauncherDragHandlers(
-        View tile, View dragHandle, String packageName
-    ) {
-        dragHandle.setOnLongClickListener(v -> {
-            ClipData data = ClipData.newPlainText(
-                "devi_launcher_package", packageName);
-            View.DragShadowBuilder shadow =
-                new View.DragShadowBuilder(tile);
-            if (android.os.Build.VERSION.SDK_INT >= 24) {
-                dragHandle.startDragAndDrop(data, shadow, null, 0);
-            } else {
-                dragHandle.startDrag(data, shadow, null, 0);
-            }
-            return true;
-        });
 
-        tile.setOnDragListener((view, event) -> {
-            switch (event.getAction()) {
-                case android.view.DragEvent.ACTION_DRAG_STARTED:
-                    return event.getClipDescription() != null
-                        && event.getClipDescription().hasMimeType(
-                            android.content.ClipDescription.MIMETYPE_TEXT_PLAIN);
-                case android.view.DragEvent.ACTION_DRAG_ENTERED:
-                    tile.setAlpha(0.65f);
-                    return true;
-                case android.view.DragEvent.ACTION_DRAG_EXITED:
-                    tile.setAlpha(1f);
-                    return true;
-                case android.view.DragEvent.ACTION_DROP:
-                    if (event.getClipData() != null
-                            && event.getClipData().getItemCount() > 0) {
-                        CharSequence value = event.getClipData()
-                            .getItemAt(0).getText();
-                        if (value != null) {
-                            reorderLauncherApps(value.toString(), packageName);
-                        }
-                    }
-                    tile.setAlpha(1f);
-                    return true;
-                case android.view.DragEvent.ACTION_DRAG_ENDED:
-                    tile.setAlpha(1f);
-                    return true;
-                default:
-                    return true;
-            }
-        });
-    }
 
-    private void refreshLauncherPage() {
-        if (launcherPage == null || launcherScreenTabs == null
-                || launcherAppGrid == null) return;
-
-        launcherScreenTabs.removeAllViews();
-        for (int i = 0; i < launcherScreenCount; i++) {
-            final int screen = i;
-            Button tab = makeButton(
-                "Screen " + (i + 1),
-                i == activeLauncherScreen
-                    ? themePalette.accent() : themePalette.surface()
-            );
-            LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(dp(105), dp(40));
-            params.setMargins(dp(3), 0, dp(3), 0);
-            launcherScreenTabs.addView(tab, params);
-            tab.setOnClickListener(v -> {
-                activeLauncherScreen = screen;
-                saveLauncherScreenCount();
-                refreshLauncherPage();
-            });
-        }
-
-        launcherAppGrid.removeAllViews();
-        JSONArray packages = getLauncherPackages(activeLauncherScreen);
-        PackageManager pm = getPackageManager();
-
-        for (int i = 0; i < packages.length(); i++) {
-            String packageName = packages.optString(i, "");
-            if (packageName.isEmpty()) continue;
-
-            Intent launch = pm.getLaunchIntentForPackage(packageName);
-            if (launch == null) continue;
-
-            try {
-                android.content.pm.ApplicationInfo info =
-                    pm.getApplicationInfo(packageName, 0);
-                CharSequence appLabel = pm.getApplicationLabel(info);
-
-                LinearLayout tile = new LinearLayout(this);
-                tile.setOrientation(LinearLayout.VERTICAL);
-                tile.setGravity(Gravity.CENTER);
-                tile.setPadding(dp(3), dp(7), dp(3), dp(5));
-
-                ImageView icon = new ImageView(this);
-                icon.setImageDrawable(pm.getApplicationIcon(info));
-                icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                tile.addView(icon,
-                    new LinearLayout.LayoutParams(dp(48), dp(48)));
-
-                TextView dragHandle = label("⠿", 18, themePalette.accent());
-                dragHandle.setGravity(Gravity.CENTER);
-                dragHandle.setContentDescription("ऐप को खींचकर जगह बदलें");
-                tile.addView(dragHandle,
-                    new LinearLayout.LayoutParams(-1, dp(24)));
-
-                TextView name = label(appLabel.toString(), 11,
-                    themePalette.text());
-                name.setGravity(Gravity.CENTER);
-                name.setMaxLines(2);
-                name.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                tile.addView(name,
-                    new LinearLayout.LayoutParams(-1, dp(34)));
-
-                GridLayout.LayoutParams cell =
-                    new GridLayout.LayoutParams();
-                cell.width = 0;
-                cell.height = dp(104);
-                cell.columnSpec = GridLayout.spec(
-                    GridLayout.UNDEFINED, 1f);
-                cell.setMargins(dp(2), dp(3), dp(2), dp(3));
-                launcherAppGrid.addView(tile, cell);
-                attachLauncherDragHandlers(tile, dragHandle, packageName);
-
-                tile.setOnClickListener(v -> {
-                    Intent open = pm.getLaunchIntentForPackage(packageName);
-                    if (open != null) {
-                        open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        try {
-                            startActivity(open);
-                        } catch (Exception e) {
-                            Toast.makeText(this,
-                                "ऐप नहीं खुल सका।", Toast.LENGTH_SHORT).show();
-                        }
-                    }
-                });
-
-                tile.setOnLongClickListener(v -> {
-                    final int sourceScreen = activeLauncherScreen;
-                    ArrayList<String> actions = new ArrayList<>();
-                    if (launcherScreenCount > 1) {
-                        actions.add("दूसरी स्क्रीन में भेजें");
-                    }
-                    actions.add("इस स्क्रीन से हटाएँ");
-                    actions.add("रद्द करें");
-
-                    new AlertDialog.Builder(this)
-                        .setTitle(appLabel.toString())
-                        .setItems(actions.toArray(new String[0]),
-                            (dialog, which) -> {
-                                String selected = actions.get(which);
-                                if (selected.equals("दूसरी स्क्रीन में भेजें")) {
-                                    String[] screens =
-                                        new String[launcherScreenCount - 1];
-                                    int[] screenIds =
-                                        new int[launcherScreenCount - 1];
-                                    int n = 0;
-                                    for (int screen = 0;
-                                            screen < launcherScreenCount;
-                                            screen++) {
-                                        if (screen == sourceScreen) continue;
-                                        screenIds[n] = screen;
-                                        screens[n] = "Screen " + (screen + 1);
-                                        n++;
-                                    }
-                                    new AlertDialog.Builder(this)
-                                        .setTitle("किस स्क्रीन पर भेजें?")
-                                        .setItems(screens, (d, selectedScreen) ->
-                                            moveLauncherPackageToScreen(
-                                                packageName, sourceScreen,
-                                                screenIds[selectedScreen]))
-                                        .setNegativeButton("Cancel", null)
-                                        .show();
-                                } else if (selected.equals("इस स्क्रीन से हटाएँ")) {
-                                    JSONArray old = getLauncherPackages(sourceScreen);
-                                    JSONArray updated = new JSONArray();
-                                    for (int j = 0; j < old.length(); j++) {
-                                        String value = old.optString(j, "");
-                                        if (!packageName.equals(value)) {
-                                            updated.put(value);
-                                        }
-                                    }
-                                    saveLauncherPackages(sourceScreen, updated);
-                                    refreshLauncherPage();
-                                }
-                            })
-                        .show();
-                    return true;
-                });
-            } catch (Exception ignored) {
-            }
-        }
-    }
 
 
 
@@ -1817,57 +1209,9 @@ public class MainActivity extends ComponentActivity {
         return DeviApiProviderManager.normalizeModel(saved, provider);
     }
 
-    private void loadSettings() {
-        if (openRouterKey != null) {
-            openRouterKey.setText(loadProviderSecret("openrouter_key"));
-        }
-        if (geminiKey != null) {
-            geminiKey.setText(loadProviderSecret("gemini_key"));
-        }
-        if (groqKey != null) {
-            groqKey.setText(loadProviderSecret("groq_key"));
-        }
 
-        int savedProvider = Math.max(0, Math.min(2, prefs.getInt("provider", 1)));
-        if (providerSpinner != null) providerSpinner.setSelection(savedProvider);
 
-        String oldModel = prefs.getString("model", "");
 
-        if (openRouterModelInput != null) {
-            openRouterModelInput.setText(prefs.getString("openrouter_model",
-                savedProvider == 0 ? oldModel : "openrouter/free"));
-        }
-
-        if (geminiModelInput != null) {
-            geminiModelInput.setText(
-                prefs.getString("gemini_model", savedProvider == 1 ? oldModel : DeviApiProviderManager.GEMINI_DEFAULT_MODEL)
-            );
-        }
-        if (groqModelInput != null) groqModelInput.setText(prefs.getString("groq_model", ""));
-        updateProviderSettingsVisibility();
-    }
-
-    private void updateProviderSettingsVisibility() {
-        if (openRouterSettingsSection == null ||
-            geminiSettingsSection == null) {
-            return;
-        }
-
-        boolean openRouter =
-            providerSpinner.getSelectedItemPosition() == 0;
-
-        openRouterSettingsSection.setVisibility(
-            openRouter ? View.VISIBLE : View.GONE
-        );
-        geminiSettingsSection.setVisibility(
-            providerSpinner.getSelectedItemPosition() == DeviApiProviderManager.GEMINI
-                ? View.VISIBLE : View.GONE
-        );
-        if (groqSettingsSection != null) groqSettingsSection.setVisibility(
-            providerSpinner.getSelectedItemPosition() == DeviApiProviderManager.GROQ
-                ? View.VISIBLE : View.GONE
-        );
-    }
 
 
 
@@ -2396,12 +1740,6 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_HOME_PHOTOS) {
-            if (resultCode == RESULT_OK && data != null) {
-                importHomePhotos(data);
-            }
-            return;
-        }
                 if (resultCode != RESULT_OK || data == null) return;
         try {
             if (requestCode == REQ_CAMERA_CAPTURE) {
@@ -3174,18 +2512,6 @@ public class MainActivity extends ComponentActivity {
                 + errorCode + "," + JSONObject.quote(errorMessage) + ")";
             heartbeatEvaluate(js);
         });
-        if (!hasHomeResumed) {
-            hasHomeResumed = true;
-            homeBackgrounded = false;
-            advanceHomePhoto();
-        } else if (homeBackgrounded) {
-            homeBackgrounded = false;
-            if (suppressHomeRotationOnResume) {
-                suppressHomeRotationOnResume = false;
-            } else {
-                advanceHomePhoto();
-            }
-        }
     }
 
 
@@ -3213,7 +2539,6 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onPause() {
         stopVoicePreview();
-        homeBackgrounded = true;
         if (liveVisionRunning) {
             stopLiveVision();
         }
