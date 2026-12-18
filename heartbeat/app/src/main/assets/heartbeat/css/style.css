@@ -1975,6 +1975,12 @@ body.heartbeat-chat-only .bottom-nav[hidden] {
   box-shadow:4px 4px 9px #9aaaca55;
 }
 .devi-feature-status-row strong{font-size:13px}
+.devi-feature-action{
+  align-self:flex-start;margin-top:6px;min-height:38px;padding:7px 16px;
+  border:0;border-radius:12px;background:linear-gradient(145deg,#fff,#dce7ff);
+  box-shadow:3px 3px 7px #9aaaca55;font-weight:bold;font-size:12px;
+}
+.devi-feature-action:disabled{opacity:.45;box-shadow:none}
 .devi-settings-card > button{
   width:100%;min-height:46px;margin-top:8px;border:0;border-radius:14px;
   background:linear-gradient(145deg,#fff,#dce7ff);

@@ -635,34 +635,36 @@ public class MainActivity extends ComponentActivity {
         data.put("models", models);
 
         JSONArray features = new JSONArray();
-        features.put(featureJson("Chat (WebView)", geminiApiStatusText()));
-        features.put(featureJson("Live Voice", liveVoiceStatusText()));
-        features.put(featureJson("Voice Assistant", liveVoiceStatusText()));
+        features.put(featureJson("Chat (WebView)", geminiApiStatusText(), "chat"));
+        features.put(featureJson("Live Voice", liveVoiceStatusText(), "voice"));
+        features.put(featureJson("Voice Assistant", liveVoiceStatusText(), "voice"));
         features.put(featureJson("Scan (camera)", cameraPermissionGranted()
             ? "Connected · Camera permission"
-            : "Pending · Camera permission"));
-        features.put(featureJson("Location queries", locationStatusText()));
+            : "Pending · Camera permission", "scan"));
+        features.put(featureJson("Location queries", locationStatusText(),
+            "permission:location"));
         features.put(featureJson("Weather card", hasLocationPermission()
             ? "Connected · Location permission"
-            : "Pending · Location permission"));
-        features.put(featureJson("Calendar", "Connected · Local calendar"));
-        features.put(featureJson("Persona / Mode", "Connected · Local preference"));
-        features.put(featureJson("Language toggle", "Connected · Hindi/English"));
-        features.put(featureJson("Mind / Memory", "Connected · Local memory"));
-        features.put(featureJson("Wake Word", wakeWordStatusText()));
-        features.put(featureJson("Gemini Cloud TTS", geminiTtsStatusText()));
+            : "Pending · Location permission", "permission:location"));
+        features.put(featureJson("Calendar", "Connected · Local calendar", "home"));
+        features.put(featureJson("Persona / Mode", "Connected · Local preference", "home"));
+        features.put(featureJson("Language toggle", "Connected · Hindi/English", "home"));
+        features.put(featureJson("Mind / Memory", "Connected · Local memory", "mind"));
+        features.put(featureJson("Wake Word", wakeWordStatusText(),
+            "permission:microphone"));
+        features.put(featureJson("Gemini Cloud TTS", geminiTtsStatusText(), "gemini"));
         features.put(featureJson("Chat attachments",
-            "Pending · Picker only; Gemini upload बाकी"));
+            "Pending · Picker only; Gemini upload बाकी", "chat"));
         features.put(featureJson("AI Girl interface",
-            "Pending · नया screen नहीं है"));
+            "Pending · नया screen नहीं है", "none"));
         features.put(featureJson("Terminal (Termux)",
-            "Pending · नया integration नहीं है"));
-        features.put(featureJson("Local AI", localAiStatusText()));
+            "Pending · नया integration नहीं है", "none"));
+        features.put(featureJson("Local AI", localAiStatusText(), "none"));
         features.put(featureJson("Notifications", notificationsPermissionGranted()
             ? "Connected · Notification access"
-            : "Pending · Notification access"));
-        features.put(featureJson("Heartbeat UI", "Connected · WebView Home"));
-        features.put(featureJson("Settings", "Connected · Single in-app page"));
+            : "Pending · Notification access", "permission:notifications"));
+        features.put(featureJson("Heartbeat UI", "Connected · WebView Home", "home"));
+        features.put(featureJson("Settings", "Connected · Single in-app page", "settings"));
         data.put("features", features);
 
         data.put("permissions", new JSONObject()
@@ -676,7 +678,15 @@ public class MainActivity extends ComponentActivity {
     }
 
     private JSONObject featureJson(String name, String statusText) throws Exception {
-        return new JSONObject().put("name", name).put("status", statusText);
+        return featureJson(name, statusText, "none");
+    }
+
+    private JSONObject featureJson(String name, String statusText,
+                                   String action) throws Exception {
+        return new JSONObject()
+            .put("name", name)
+            .put("status", statusText)
+            .put("action", action);
     }
 
     private boolean notificationsPermissionGranted() {

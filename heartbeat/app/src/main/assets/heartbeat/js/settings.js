@@ -61,6 +61,24 @@
    }
  }
 
+ function runFeatureAction(action){
+   if(!action || action === "none") return;
+   if(action === "chat"){ window.openPage("Chat"); return; }
+   if(action === "scan"){ window.openPage("Scan"); return; }
+   if(action === "mind"){ window.openPage("Mind"); return; }
+   if(action === "voice"){ bridgeCall("startLiveVoice"); return; }
+   if(action === "home"){ window.goHome(); return; }
+   if(action === "settings"){ window.scrollTo(0,0); return; }
+   if(action === "gemini"){
+     const input = el("geminiKeyInput");
+     if(input) input.focus();
+     return;
+   }
+   if(action.indexOf("permission:") === 0){
+     bridgeCall("requestAppPermission", action.split(":")[1]);
+   }
+ }
+
  function renderFeatures(features){
    const list = el("featureStatusList");
    if(!list) return;
@@ -78,6 +96,15 @@
      state.className = "devi-status-line " + statusClass(feature.status);
      state.textContent = feature.status || "Unknown";
      row.appendChild(state);
+
+     const action = document.createElement("button");
+     action.type = "button";
+     action.className = "devi-feature-action";
+     const hasAction = feature.action && feature.action !== "none";
+     action.textContent = hasAction ? "खोलें" : "उपलब्ध नहीं";
+     action.disabled = !hasAction;
+     action.onclick = ()=> runFeatureAction(feature.action);
+     row.appendChild(action);
 
      list.appendChild(row);
    });
