@@ -1020,6 +1020,16 @@ public class MainActivity extends ComponentActivity {
                 String prefKey = isCloud ? "cloud_use_consent" : "paid_api_consent";
                 if (!enabled) {
                     prefs.edit().putBoolean(prefKey, false).apply();
+                    DeviToolOrchestrator.CancellationSignal cancel =
+                        activeRequestCancel.getAndSet(null);
+                    if (cancel != null) cancel.cancel();
+                    DeviGeminiClient.clearCachedTtsModel();
+                    runOnUiThread(() -> {
+                        stopGeminiAnswerPlayback();
+                        try {
+                            if (tts != null) tts.stop();
+                        } catch (Exception ignored) { }
+                    });
                     sendGeminiState(isCloud
                         ? "Cloud consent OFF कर दी गई।"
                         : "Paid API consent OFF कर दी गई।");
@@ -1076,7 +1086,7 @@ public class MainActivity extends ComponentActivity {
                 return;
             }
             connectionTestExecutor.execute(() -> {
-                if (cloudApiEnabled()) {
+                if (cloudApiActive()) {
                     sendGeminiState("Cloud/API पहले से ON है।");
                     return;
                 }

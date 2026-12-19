@@ -1409,7 +1409,7 @@
    ["rootCloudToggle", "aiCloudMasterToggle",
     "privacyCloudMasterToggle"].forEach(id=>{
      if(el(id)) el(id).onclick = ()=> bridgeCall(
-       "setCloudApiEnabled", !cloudApiEnabledUi());
+       "setCloudApiEnabled", !cloudApiActiveUi());
    });
 
    if(el("providerLocalOpen")){
