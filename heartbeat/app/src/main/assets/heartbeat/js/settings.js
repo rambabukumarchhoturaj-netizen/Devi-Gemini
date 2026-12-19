@@ -660,6 +660,14 @@
         ${statusRow("Available now", "toolsAvailableStatus",
           system.toolsAvailable != null ? String(system.toolsAvailable) : "…",
           "Available")}
+        ${statusRow("AntiGem engine", "engineStatusRow",
+          system.engine ? (system.engine.status || "…") : "…",
+          system.engine && system.engine.ready ? "Available" : "Unavailable")}
+        ${statusRow("Engine recovery", "engineRecoveryRow",
+          system.engine
+            ? ("restarts: " + (system.engine.restarts || 0)
+               + (system.engine.lastError ? " · " + system.engine.lastError : ""))
+            : "…")}
         <div class="devi-action-row">
           ${actionButton("↻ Registry refresh", "toolsRefresh", "primary")}
           ${actionButton("AI & API Settings", "toolsOpenAi")}
@@ -1219,6 +1227,14 @@
      ? String(system.toolsTotal) : "…");
    setText("toolsAvailableStatus", system.toolsAvailable != null
      ? String(system.toolsAvailable) : "…", "Available");
+   setText("engineStatusRow",
+     system.engine ? (system.engine.status || "…") : "…",
+     system.engine && system.engine.ready ? "Available" : "Unavailable");
+   setText("engineRecoveryRow",
+     system.engine
+       ? ("restarts: " + (system.engine.restarts || 0)
+          + (system.engine.lastError ? " · " + system.engine.lastError : ""))
+       : "…");
    if(el("deviToolList") && window.DEVI_TOOLS){
      window.DEVI_TOOLS.renderInto(el("deviToolList"));
    }
