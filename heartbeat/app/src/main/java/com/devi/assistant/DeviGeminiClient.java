@@ -140,6 +140,122 @@ public final class DeviGeminiClient {
         throw last == null ? new Exception("Gemini request असफल") : last;
     }
 
+    /**
+     * Multi-turn generation: sends the full Gemini `contents` conversation
+     * (user/model turns including tool results) and returns the final text.
+     * The single-turn {@link #generate} method above stays unchanged.
+     */
+    public String generateConversation(String key, String model, String system,
+                                       JSONArray contents) throws Exception {
+        String cleanKey = requireKey(key);
+        String clean = requireTextModel(model);
+        if (contents == null || contents.length() == 0) {
+            throw new Exception("बातचीत खाली है।");
+        }
+
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+                return generateConversationOnce(cleanKey, clean, system, contents);
+            } catch (ApiException e) {
+                last = e;
+                if (attempt == 1 || (e.code != 429 && e.code < 500)) throw e;
+            } catch (java.io.IOException e) {
+                last = e;
+                if (attempt == 1) throw e;
+            }
+            try {
+                Thread.sleep(1200);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw last == null ? interrupted : last;
+            }
+        }
+        throw last == null ? new Exception("Gemini request असफल") : last;
+    }
+
+    private String generateConversationOnce(String key, String model,
+                                            String system, JSONArray contents)
+            throws Exception {
+        String endpoint = BASE_URL + "/models/" + Uri.encode(model)
+            + ":generateContent";
+        HttpURLConnection c = open(endpoint, "POST", key);
+        try {
+            c.setDoOutput(true);
+            c.setRequestProperty(
+                "Content-Type", "application/json; charset=utf-8");
+            JSONObject body = buildConversationRequest(system, contents);
+            write(c, body.toString());
+            int code = c.getResponseCode();
+            String response = readBody(c);
+            requireSuccess(code, response, key);
+            return extractConversationAnswer(response);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    /** Pure request builder so multi-turn payloads are unit-testable. */
+    static JSONObject buildConversationRequest(String system, JSONArray contents)
+            throws Exception {
+        return new JSONObject()
+            .put("systemInstruction", new JSONObject().put("parts",
+                new JSONArray().put(new JSONObject().put(
+                    "text", system == null ? "" : system))))
+            .put("contents", contents == null ? new JSONArray() : contents);
+    }
+
+    /** Pure response parser: joins text parts and reports blocked/empty replies. */
+    static String extractConversationAnswer(String response) throws Exception {
+        JSONObject root = new JSONObject(response == null ? "{}" : response);
+        JSONArray candidates = root.optJSONArray("candidates");
+        if (candidates == null || candidates.length() == 0) {
+            JSONObject feedback = root.optJSONObject("promptFeedback");
+            String block = feedback == null ? ""
+                : feedback.optString("blockReason", "");
+            throw new Exception(block.isEmpty()
+                ? "Gemini ने कोई जवाब नहीं दिया।"
+                : "Gemini ने request रोक दी: " + block);
+        }
+        JSONObject candidate = candidates.optJSONObject(0);
+        JSONObject content = candidate == null
+            ? null : candidate.optJSONObject("content");
+        JSONArray parts = content == null ? null : content.optJSONArray("parts");
+        StringBuilder text = new StringBuilder();
+        if (parts != null) {
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject part = parts.optJSONObject(i);
+                if (part == null) continue;
+                String chunk = part.optString("text", "");
+                if (chunk.isEmpty()) continue;
+                if (text.length() > 0) text.append('\n');
+                text.append(chunk);
+            }
+        }
+        String answer = text.toString().trim();
+        if (answer.isEmpty()) {
+            String finish = candidate == null ? ""
+                : candidate.optString("finishReason", "");
+            throw new Exception(finish.isEmpty()
+                ? "Gemini का जवाब खाली है।"
+                : "Gemini का जवाब खाली है (" + finish + ")।");
+        }
+        return answer;
+    }
+
+    private String requireTextModel(String model) throws Exception {
+        String clean = normalizeModel(model);
+        if (clean.isEmpty()) {
+            throw new Exception("Gemini model चुना नहीं गया। Settings → Models से text model चुनें।");
+        }
+        if (!GeminiModelCatalog.isTextChatId(clean)) {
+            throw new Exception("चुना हुआ model '" + clean
+                + "' text chat के लिए compatible नहीं है (audio/image model)। "
+                + "Settings में text chat model चुनें।");
+        }
+        return clean;
+    }
+
     private String generateOnce(String key, String model, String system,
                                 String prompt, String image) throws Exception {
         String endpoint = BASE_URL + "/models/" + Uri.encode(model)
