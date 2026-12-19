@@ -1,8 +1,8 @@
 package com.devi.assistant;
 
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
 import android.os.Build;
+import android.util.Log;
 
 import org.json.JSONObject;
 
@@ -42,12 +42,15 @@ public final class AntiGemEngine {
     private static final int TOKEN_LENGTH = 12;
     private static final int MAX_OUTPUT_CHARS = 12000;
     private static final int MAX_SHELL_BYTES = 64 * 1024;
+    private static final long HEALTH_INTERVAL_MS = 5000L;
+    private static final long MAX_BACKOFF_MS = 30000L;
 
     private static volatile AntiGemEngine instance;
 
     private final Context appContext;
     private final SecureRandom random = new SecureRandom();
     private final AtomicBoolean starting = new AtomicBoolean(false);
+    private final Object lifecycleLock = new Object();
 
     private volatile Process process;
     private volatile boolean ready;
@@ -55,6 +58,14 @@ public final class AntiGemEngine {
     private volatile String status = "Unavailable · engine not started";
     private volatile int port;
     private volatile String token = "";
+
+    private volatile boolean userStopped = true;
+    private volatile boolean watchdogRunning;
+    private volatile boolean restartPending;
+    private volatile Thread watchdogThread;
+    private volatile int restartCount;
+    private volatile int healthFailures;
+    private volatile String lastError = "";
 
     private File workspaceDir;
     private File homeDir;
@@ -75,8 +86,10 @@ public final class AntiGemEngine {
         return instance;
     }
 
-    /** Starts the bridge on a background thread without blocking the UI. */
+    /** Starts the bridge and its health watchdog without blocking the UI. */
     public void startAsync() {
+        userStopped = false;
+        startWatchdog();
         if (isReady() || !starting.compareAndSet(false, true)) return;
         Thread thread = new Thread(() -> {
             try {
@@ -85,6 +98,104 @@ public final class AntiGemEngine {
                 starting.set(false);
             }
         }, "antigem-engine-start");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void startWatchdog() {
+        synchronized (lifecycleLock) {
+            if (watchdogRunning) return;
+            watchdogRunning = true;
+        }
+        Thread thread = new Thread(() -> {
+            Log.i(TAG, "health watchdog started");
+            while (!userStopped) {
+                try {
+                    Thread.sleep(HEALTH_INTERVAL_MS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+                if (userStopped) break;
+                try {
+                    watchdogTick();
+                } catch (Exception error) {
+                    Log.w(TAG, "watchdog tick failed: " + error.getMessage());
+                }
+            }
+            watchdogRunning = false;
+            Log.i(TAG, "health watchdog stopped");
+        }, "antigem-watchdog");
+        thread.setDaemon(true);
+        watchdogThread = thread;
+        thread.start();
+    }
+
+    private void watchdogTick() {
+        if (userStopped || restartPending) return;
+        Process current = process;
+        boolean alive = current != null && current.isAlive();
+        boolean healthy = false;
+        if (alive) {
+            String health = rawHealth();
+            if (health != null) {
+                try {
+                    healthy = "ok".equals(
+                        new JSONObject(health).optString("status"));
+                } catch (Exception ignored) { }
+            }
+        }
+
+        if (healthy) {
+            healthFailures = 0;
+            return;
+        }
+
+        healthFailures++;
+        if (alive && healthFailures < 2) {
+            status = "Degraded · health check failed";
+            Log.w(TAG, "health check failed once");
+            return;
+        }
+
+        ready = false;
+        lastError = alive
+            ? "health check failed " + healthFailures + " times"
+            : (current == null ? "engine process missing" : "engine process exited");
+        Log.w(TAG, "engine unhealthy: " + lastError + "; scheduling recovery");
+        synchronized (lifecycleLock) {
+            stopLocked();
+        }
+        scheduleRestart();
+    }
+
+    private void scheduleRestart() {
+        if (userStopped || restartPending) return;
+        restartPending = true;
+        restartCount++;
+        long backoff = Math.min(MAX_BACKOFF_MS,
+            1000L << Math.min(restartCount - 1, 5));
+        status = "Unavailable · recovery " + restartCount
+            + " in " + (backoff / 1000L) + "s";
+        Log.i(TAG, "scheduled recovery #" + restartCount
+            + " after " + backoff + "ms");
+        Thread thread = new Thread(() -> {
+            try {
+                Thread.sleep(backoff);
+                if (userStopped) return;
+                if (!starting.compareAndSet(false, true)) return;
+                try {
+                    Log.i(TAG, "attempting engine recovery #" + restartCount);
+                    startBlocking();
+                } finally {
+                    starting.set(false);
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            } finally {
+                restartPending = false;
+            }
+        }, "antigem-recovery");
         thread.setDaemon(true);
         thread.start();
     }
@@ -122,6 +233,12 @@ public final class AntiGemEngine {
     }
 
     private void startBlocking() {
+        synchronized (lifecycleLock) {
+            startBlockingLocked();
+        }
+    }
+
+    private void startBlockingLocked() {
         if (isReady()) return;
         ready = false;
         try {
@@ -194,7 +311,11 @@ public final class AntiGemEngine {
                         if ("ok".equals(json.optString("status"))) {
                             version = json.optString("version", "");
                             ready = true;
+                            healthFailures = 0;
+                            lastError = "";
                             status = statusText();
+                            Log.i(TAG, "engine ready on port " + port
+                                + " version " + version);
                             return;
                         }
                     } catch (Exception ignored) { }
@@ -203,9 +324,13 @@ public final class AntiGemEngine {
             }
             status = "Unavailable · engine start failed"
                 + (lastError.isEmpty() ? "" : " · " + lastError);
+            Log.w(TAG, "engine start failed: " + lastError);
             stopLocked();
         } catch (Exception error) {
-            status = "Unavailable · engine error: " + error.getMessage();
+            lastError = error.getMessage() == null
+                ? error.getClass().getSimpleName() : error.getMessage();
+            status = "Unavailable · engine error: " + lastError;
+            Log.e(TAG, "engine start error: " + lastError);
             stopLocked();
         }
     }
@@ -228,9 +353,32 @@ public final class AntiGemEngine {
         } catch (Exception ignored) { }
     }
 
-    public synchronized void stop() {
+    public void stop() {
+        userStopped = true;
         ready = false;
-        stopLocked();
+        Thread watchdog = watchdogThread;
+        if (watchdog != null) watchdog.interrupt();
+        synchronized (lifecycleLock) {
+            stopLocked();
+        }
+        status = "Unavailable · engine stopped";
+        Log.i(TAG, "engine stopped by app");
+    }
+
+    public int restartCount() {
+        return restartCount;
+    }
+
+    public int healthFailures() {
+        return healthFailures;
+    }
+
+    public String lastError() {
+        return lastError == null ? "" : lastError;
+    }
+
+    public boolean watchdogActive() {
+        return watchdogRunning && !userStopped;
     }
 
     private void stopLocked() {
@@ -633,7 +781,16 @@ public final class AntiGemEngine {
 
     /* ------------------------- real device shell ------------------------- */
 
+    public interface CancelCheck {
+        boolean isCancelled();
+    }
+
     public String shellRun(String command, long timeoutMs) throws IOException {
+        return shellRun(command, timeoutMs, null);
+    }
+
+    public String shellRun(String command, long timeoutMs, CancelCheck cancel)
+            throws IOException {
         String cmd = command == null ? "" : command.trim();
         if (cmd.isEmpty()) throw new IOException("command खाली है");
         if (!deviceShellAvailable()) {
@@ -671,9 +828,15 @@ public final class AntiGemEngine {
         reader.start();
 
         boolean exited = false;
+        boolean cancelled = false;
         int exitCode = -1;
         long deadline = System.currentTimeMillis() + timeout;
         while (System.currentTimeMillis() < deadline) {
+            if (cancel != null && cancel.isCancelled()) {
+                cancelled = true;
+                try { proc.destroy(); } catch (Exception ignored) { }
+                break;
+            }
             try {
                 exitCode = proc.exitValue();
                 exited = true;
@@ -682,7 +845,7 @@ public final class AntiGemEngine {
                 try { Thread.sleep(60L); } catch (InterruptedException ignored) { }
             }
         }
-        if (!exited) {
+        if (!exited && !cancelled) {
             try { proc.destroy(); } catch (Exception ignored) { }
         }
         try { reader.join(1500L); } catch (InterruptedException ignored) { }
@@ -694,7 +857,9 @@ public final class AntiGemEngine {
             output = output.substring(0, MAX_OUTPUT_CHARS) + "\n…(output truncated)";
         }
         StringBuilder result = new StringBuilder();
-        if (!exited) {
+        if (cancelled) {
+            result.append("⏹ अनुरोध रद्द किया गया — process kill किया गया\n");
+        } else if (!exited) {
             result.append("⏱ timeout ").append(timeout).append("ms — process kill किया गया\n");
         } else {
             result.append("exit code: ").append(exitCode).append('\n');

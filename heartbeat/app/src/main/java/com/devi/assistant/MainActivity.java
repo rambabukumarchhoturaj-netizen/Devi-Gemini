@@ -140,6 +140,8 @@ public class MainActivity extends ComponentActivity {
     private DeviLocalMindClient localMindClient;
     private AntiGemEngine antiGemEngine;
     private final DeviToolOrchestrator toolOrchestrator = new DeviToolOrchestrator();
+    private final ThreadLocal<DeviToolOrchestrator.CancellationSignal> currentToolCancel =
+        new ThreadLocal<>();
     private android.widget.CheckBox localModelCheckBox;
     private int bg = Color.rgb(245, 243, 251);
     private int panel = Color.WHITE;
@@ -499,7 +501,13 @@ public class MainActivity extends ComponentActivity {
                 return DeviToolOrchestrator.ToolOutcome.cancelled(
                     "अनुरोध रद्द किया गया।");
             }
-            String message = executeToolAction(toolId, action, params);
+            currentToolCancel.set(cancel);
+            String message;
+            try {
+                message = executeToolAction(toolId, action, params);
+            } finally {
+                currentToolCancel.remove();
+            }
             if (cancel.isCancelled()) {
                 return DeviToolOrchestrator.ToolOutcome.cancelled(
                     message == null || message.isEmpty()
@@ -1153,7 +1161,15 @@ public class MainActivity extends ComponentActivity {
                     : antiGemEngine.statusText())
                 .put("workspace", antiGemEngine == null
                     ? "" : antiGemEngine.workspacePath())
-                .put("deviceShell", env.deviceShellAvailable);
+                .put("deviceShell", env.deviceShellAvailable)
+                .put("restarts", antiGemEngine == null
+                    ? 0 : antiGemEngine.restartCount())
+                .put("healthFailures", antiGemEngine == null
+                    ? 0 : antiGemEngine.healthFailures())
+                .put("lastError", antiGemEngine == null
+                    ? "" : antiGemEngine.lastError())
+                .put("watchdog", antiGemEngine != null
+                    && antiGemEngine.watchdogActive());
 
             return new JSONObject()
                 .put("type", "system")
@@ -1486,10 +1502,14 @@ public class MainActivity extends ComponentActivity {
                     long timeout = values.optLong("timeoutMs", 15000L);
                     if (timeout <= 0) timeout = 15000L;
                     if (timeout > 60000L) timeout = 60000L;
-                    if (!requestShellConsent(command, timeout)) {
+                    DeviToolOrchestrator.CancellationSignal cancel =
+                        currentToolCancel.get();
+                    if (!requestShellConsent(command, timeout, cancel)) {
                         return "असफल: user ने shell command की अनुमति नहीं दी (या consent dialog timeout हो गया)";
                     }
-                    return "सफल: " + antiGemEngine.shellRun(command, timeout);
+                    return "सफल: " + antiGemEngine.shellRun(
+                        command, timeout,
+                        () -> cancel != null && cancel.isCancelled());
                 }
                 default:
                     return "असफल: AntiGem action registered नहीं है";
@@ -1505,6 +1525,11 @@ public class MainActivity extends ComponentActivity {
      * "Allow once" tap by the user grants permission for this command.
      */
     private boolean requestShellConsent(String command, long timeoutMs) {
+        return requestShellConsent(command, timeoutMs, null);
+    }
+
+    private boolean requestShellConsent(String command, long timeoutMs,
+                                        DeviToolOrchestrator.CancellationSignal cancel) {
         String raw = command == null ? "" : command.trim();
         if (raw.length() > 1200) raw = raw.substring(0, 1200) + "\n…(truncated)";
         return requestUserConsent(
@@ -1513,7 +1538,7 @@ public class MainActivity extends ComponentActivity {
                 + "/system/bin/sh -c से चलाना चाहता है:\n\n"
                 + raw + "\n\nTimeout: " + timeoutMs
                 + " ms\n\nयह command इसी device पर app की अनुमतियों से चलेगी।",
-            null,
+            cancel,
             "Allow once"
         );
     }
@@ -2632,7 +2657,13 @@ public class MainActivity extends ComponentActivity {
             if (cancel != null && cancel.isCancelled()) {
                 return DeviToolOrchestrator.ToolOutcome.cancelled("अनुरोध रद्द किया गया।");
             }
-            String message = executeToolAction(toolId, action, params);
+            currentToolCancel.set(cancel);
+            String message;
+            try {
+                message = executeToolAction(toolId, action, params);
+            } finally {
+                currentToolCancel.remove();
+            }
             if (cancel != null && cancel.isCancelled()) {
                 return DeviToolOrchestrator.ToolOutcome.cancelled(
                     message == null || message.isEmpty()
