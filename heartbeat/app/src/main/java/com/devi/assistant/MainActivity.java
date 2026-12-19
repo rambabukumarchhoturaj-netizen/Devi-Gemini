@@ -139,6 +139,7 @@ public class MainActivity extends ComponentActivity {
     private DeviLocalModelClient localModelClient;
     private DeviLocalMindClient localMindClient;
     private AntiGemEngine antiGemEngine;
+    private final DeviToolOrchestrator toolOrchestrator = new DeviToolOrchestrator();
     private android.widget.CheckBox localModelCheckBox;
     private int bg = Color.rgb(245, 243, 251);
     private int panel = Color.WHITE;
@@ -323,76 +324,211 @@ public class MainActivity extends ComponentActivity {
         heartbeatEvaluate("window.deviChatStarted && window.deviChatStarted("
             + requestId + ")");
 
-        final String key = savedGeminiKey();
-        if (key.isEmpty()) {
-            heartbeatEvaluate("window.deviChatError && window.deviChatError('Gemini API key सेट नहीं है। Settings → Gemini में key सेव करें।')");
-            return;
-        }
-
-        final String model = savedGeminiModel();
+        DeviToolOrchestrator.CancellationSignal previous =
+            activeRequestCancel.getAndSet(null);
+        if (previous != null) previous.cancel();
+        final DeviToolOrchestrator.CancellationSignal cancel =
+            new DeviToolOrchestrator.CancellationSignal();
+        activeRequestCancel.set(cancel);
 
         apiCheckExecutor.execute(() -> {
             try {
-                String location = locationContextForQuestion(question);
-                String systemPrompt = loadDeviMasterPrompt();
-                if (!location.isEmpty()) {
-                    systemPrompt += "\n\nUser's approximate device location: " + location
-                        + ". Use it only when the question needs location context.";
-                }
-                systemPrompt += "\n\n"
-                    + DeviToolRegistry.aiContext(
-                        DeviToolRegistry.build(toolEnvironment()));
-
-                String answer = providerManager.generate(
-                    key, model,
-                    systemPrompt, question, null
-                );
-                geminiConnectionVerified = true;
-
-                // A tool request is verified against the live registry before
-                // anything runs. The protocol line never reaches the user.
-                DeviToolRegistry.ToolCall toolCall =
-                    DeviToolRegistry.parseToolCall(answer);
-                if (toolCall != null) {
-                    String result = executeToolAction(
-                        toolCall.toolId, toolCall.action, toolCall.params);
-                    String visible = DeviToolRegistry.stripToolCall(answer);
-                    if (visible.isEmpty()) visible = "ठीक है।";
-                    answer = visible + "\n\n" + (result.startsWith("सफल")
-                        ? "✅ " : "⚠️ ") + result;
-                } else if (answer != null
-                        && answer.contains(DeviToolRegistry.PROTOCOL_MARKER)) {
-                    // Malformed call: hide the protocol text instead of
-                    // showing JSON to the user.
-                    answer = DeviToolRegistry.stripToolCall(answer);
+                DeviCentralMind.Decision decision =
+                    centralMind.decide(question, false);
+                if (decision.route == DeviCentralMind.Route.BLOCKED) {
+                    if (decision.needsCloudConsent()
+                            && ensureCloudConsentForRoute(decision, cancel)) {
+                        decision = centralMind.decide(question, false);
+                    }
+                    if (decision.route == DeviCentralMind.Route.BLOCKED) {
+                        if (!decision.needsCloudConsent()) {
+                            heartbeatEvaluate("window.deviChatError && window.deviChatError("
+                                + JSONObject.quote(decision.reason
+                                    + "। कोई डेटा Cloud पर नहीं भेजा गया।") + ")");
+                        } else {
+                            heartbeatEvaluate("window.deviChatError && window.deviChatError("
+                                + JSONObject.quote("Cloud consent नहीं दी गई; request नहीं भेजी गई।") + ")");
+                        }
+                        return;
+                    }
                 }
 
-                final String finalAnswer = answer;
-                JSONObject payload = new JSONObject()
-                    .put("ok", true)
-                    .put("response", finalAnswer)
-                    .put("executable", false)
-                    .put("executed", false);
-
-                heartbeatEvaluate("window.deviChatResult && window.deviChatResult("
-                    + requestId + "," + JSONObject.quote(payload.toString())
-                    + ",\"\",0,0,\"\")");
-
-                try {
-                    memoryDb.saveChat("आप", question, currentConversationId);
-                    memoryDb.saveChat("Devi", finalAnswer, currentConversationId);
-                } catch (Exception ignored) { }
-
-                if (prefs.getBoolean("auto_voice_enabled", true)) {
-                    runOnUiThread(() -> speakAnswer(finalAnswer, requestId));
+                if (decision.route == DeviCentralMind.Route.LOCAL_RULE) {
+                    String local = decision.localAnswer == null
+                        ? "" : decision.localAnswer.trim();
+                    finishHeartbeatChat(requestId, question,
+                        local.isEmpty() ? "ठीक है।" : local);
+                    return;
                 }
+
+                if (decision.route == DeviCentralMind.Route.LOCAL_LLM) {
+                    try {
+                        String memoryContext = "";
+                        try {
+                            memoryContext = memoryDb.getRelevantContext(
+                                question, currentConversationId);
+                        } catch (Exception ignored) { }
+                        String localSystem = loadDeviMasterPrompt()
+                            + "\n\nस्थानीय Memory:\n" + memoryContext;
+                        String localAnswer = localModelClient.generate(
+                            localSystem, question, 1536, 0.35f,
+                            currentConversationId);
+                        if (localAnswer == null || localAnswer.trim().isEmpty()) {
+                            throw new Exception("स्थानीय model ने खाली जवाब दिया");
+                        }
+                        finishHeartbeatChat(requestId, question,
+                            localAnswer.trim());
+                        return;
+                    } catch (Exception localError) {
+                        boolean cloudAllowed =
+                            prefs.getBoolean("cloud_use_consent", false)
+                            && prefs.getBoolean("paid_api_consent", false);
+                        if (!cloudAllowed || savedGeminiKey().isEmpty()) {
+                            heartbeatEvaluate("window.deviChatError && window.deviChatError("
+                                + JSONObject.quote("स्थानीय model उपलब्ध नहीं है ("
+                                    + geminiErrorMessage(localError) + ")।") + ")");
+                            return;
+                        }
+                        // Explicit cloud consent + saved key exist: fall back
+                        // to the cloud orchestrator, matching voice routing.
+                    }
+                }
+
+                final String key = savedGeminiKey();
+                if (key.isEmpty()) {
+                    heartbeatEvaluate("window.deviChatError && window.deviChatError('Gemini API key सेट नहीं है। Settings → Gemini में key सेव करें।')");
+                    return;
+                }
+                final String model = savedGeminiModel();
+                String finalAnswer = runCloudChatOrchestration(
+                    requestId, question, key, model, cancel);
+                finishHeartbeatChat(requestId, question, finalAnswer);
             } catch (Exception e) {
+                if (cancel.isCancelled()) return;
                 String message = e.getMessage() == null
                     ? "Gemini request असफल" : e.getMessage();
                 heartbeatEvaluate("window.deviChatError && window.deviChatError("
                     + JSONObject.quote(message) + ")");
+            } finally {
+                activeRequestCancel.compareAndSet(cancel, null);
             }
         });
+    }
+
+    private void finishHeartbeatChat(int requestId, String question,
+                                     String finalAnswer) {
+        JSONObject payload;
+        try {
+            payload = new JSONObject()
+                .put("ok", true)
+                .put("response", finalAnswer == null ? "" : finalAnswer)
+                .put("executable", false)
+                .put("executed", false);
+        } catch (Exception error) {
+            payload = new JSONObject();
+        }
+        heartbeatEvaluate("window.deviChatResult && window.deviChatResult("
+            + requestId + "," + JSONObject.quote(payload.toString())
+            + ",\"\",0,0,\"\")");
+        try {
+            memoryDb.saveChat("आप", question, currentConversationId);
+            memoryDb.saveChat("Devi", finalAnswer, currentConversationId);
+        } catch (Exception ignored) { }
+        if (prefs.getBoolean("auto_voice_enabled", true)) {
+            final String speech = finalAnswer;
+            runOnUiThread(() -> speakAnswer(speech, requestId));
+        }
+    }
+
+    /**
+     * Runs the real cloud chat loop: Gemini -> tool call -> verified tool
+     * result -> Gemini next step, repeating until a final answer. Progress is
+     * shown in the chat bubble and the final answer includes verified results.
+     */
+    private String runCloudChatOrchestration(int requestId, String question,
+                                             String key, String model,
+                                             DeviToolOrchestrator.CancellationSignal cancel)
+            throws Exception {
+        String location = locationContextForQuestion(question);
+        String systemPrompt = loadDeviMasterPrompt();
+        if (!location.isEmpty()) {
+            systemPrompt += "\n\nUser's approximate device location: " + location
+                + ". Use it only when the question needs location context.";
+        }
+        try {
+            String memoryContext =
+                memoryDb.getRelevantContext(question, currentConversationId);
+            if (memoryContext != null && !memoryContext.trim().isEmpty()) {
+                systemPrompt += "\n\nनीचे तुम्हारी स्थानीय बातचीत की Memory है। "
+                    + "इसे संदर्भ की तरह उपयोग करो।\n" + memoryContext;
+            }
+        } catch (Exception ignored) { }
+        systemPrompt += "\n\n"
+            + DeviToolRegistry.aiContext(
+                DeviToolRegistry.build(toolEnvironment()));
+
+        DeviToolOrchestrator.Listener listener =
+            new DeviToolOrchestrator.Listener() {
+                @Override public void onProgress(String message) {
+                    heartbeatEvaluate("window.deviChatNotice && window.deviChatNotice("
+                        + JSONObject.quote(message == null ? "" : message) + ")");
+                }
+                @Override public void onToolResult(String toolId, String action,
+                                                   DeviToolOrchestrator.ToolOutcome outcome) {
+                    android.util.Log.i("DeviOrchestrator",
+                        "tool=" + toolId + " action=" + action
+                            + " ok=" + outcome.ok
+                            + " consentDenied=" + outcome.consentDenied);
+                    String note = (outcome.ok ? "✅ " : "⚠️ ")
+                        + toolId + " › " + action;
+                    heartbeatEvaluate("window.deviChatNotice && window.deviChatNotice("
+                        + JSONObject.quote(note) + ")");
+                }
+            };
+
+        DeviToolOrchestrator.Brain brain = (system, contents) -> {
+            if (cancel.isCancelled()) {
+                throw new Exception("अनुरोध रद्द किया गया।");
+            }
+            return providerManager.generateConversation(
+                key, model, system, contents);
+        };
+
+        DeviToolOrchestrator.ToolRunner runner = (toolId, action, params) -> {
+            if (cancel.isCancelled()) {
+                return DeviToolOrchestrator.ToolOutcome.cancelled(
+                    "अनुरोध रद्द किया गया।");
+            }
+            String message = executeToolAction(toolId, action, params);
+            if (cancel.isCancelled()) {
+                return DeviToolOrchestrator.ToolOutcome.cancelled(
+                    message == null || message.isEmpty()
+                        ? "अनुरोध रद्द किया गया।" : message);
+            }
+            return DeviToolOrchestrator.ToolOutcome.fromToolMessage(message);
+        };
+
+        DeviToolOrchestrator.Result result = toolOrchestrator.run(
+            systemPrompt, question, null, brain, runner, listener, cancel,
+            DeviToolOrchestrator.DEFAULT_DEADLINE_MS);
+        if (result.cancelled || cancel.isCancelled()) {
+            throw new Exception("अनुरोध रद्द किया गया।");
+        }
+        if (!result.ok) {
+            throw new Exception(result.error.isEmpty()
+                ? "Gemini request असफल" : result.error);
+        }
+        geminiConnectionVerified = true;
+
+        StringBuilder finalText = new StringBuilder(result.answer);
+        if (result.toolCalls > 0) {
+            finalText.append("\n\n— Verified tool results —");
+            for (DeviToolOrchestrator.ToolOutcome outcome : result.outcomes) {
+                finalText.append('\n').append(outcome.ok ? "✅ " : "⚠️ ")
+                    .append(truncateToolText(outcome.message, 800));
+            }
+        }
+        return finalText.toString();
     }
 
     private String savedGeminiKey() {
