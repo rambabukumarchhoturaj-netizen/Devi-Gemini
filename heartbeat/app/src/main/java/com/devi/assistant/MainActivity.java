@@ -2366,46 +2366,15 @@ public class MainActivity extends ComponentActivity {
             status.setText("पहले सवाल लिखें या बोलें।");
             return;
         }
+        DeviToolOrchestrator.CancellationSignal previous =
+            activeRequestCancel.getAndSet(null);
+        if (previous != null) previous.cancel();
+        final DeviToolOrchestrator.CancellationSignal cancel =
+            new DeviToolOrchestrator.CancellationSignal();
+        activeRequestCancel.set(cancel);
+
         final String key = savedGeminiKey();
         final String selectedModel = savedGeminiModel();
-        DeviCentralMind.Decision mindDecision =
-            centralMind.decide(question, selectedImage != null);
-        if (mindDecision.route == DeviCentralMind.Route.BLOCKED) {
-            status.setText(mindDecision.reason);
-            appendWebChatMessage("Devi", mindDecision.reason
-                + "। अभी कोई डेटा Cloud पर नहीं भेजा गया। यदि यह सामान्य सवाल है तो API Settings में Cloud उपयोग और Paid API की अलग-अलग सहमति चालू करें।", true);
-            return;
-        }
-        if (mindDecision.route == DeviCentralMind.Route.LOCAL_RULE) {
-            appendWebChatMessage("आप", question, false);
-            try {
-                memoryDb.saveChat("आप", question, currentConversationId);
-                long answerId = memoryDb.saveChat("Devi", mindDecision.localAnswer, currentConversationId);
-                appendWebChatMessage("Devi", mindDecision.localAnswer, true, String.valueOf(answerId));
-            } catch (Exception ignored) {
-                appendWebChatMessage("Devi", mindDecision.localAnswer, true);
-            }
-            status.setText("स्थानीय उत्तर तैयार।");
-            questionInput.setText("");
-            return;
-        }
-
-        if (mindDecision.route != DeviCentralMind.Route.LOCAL_LLM && key.isEmpty()) {
-            status.setText("पहले Settings में Gemini API Key सेव करें।");
-            if (voiceLive) {
-                voiceLive = false;
-                voiceSessionId++;
-                voiceRetryCount = 0;
-                if (speechRecognizer != null) {
-                    speechRecognizer.cancel();
-                    speechRecognizer.destroy();
-                    speechRecognizer = null;
-                }
-                if (tts != null) tts.stop();
-            }
-            return;
-        }
-
         appendWebChatMessage("आप", question, false);
         questionInput.setText("");
         status.setText("Devi जवाब तैयार कर रही है...");
@@ -2418,6 +2387,43 @@ public class MainActivity extends ComponentActivity {
 
         executor.execute(() -> {
             try {
+                DeviCentralMind.Decision mindDecision =
+                    centralMind.decide(question, imageToSend != null);
+                if (mindDecision.route == DeviCentralMind.Route.BLOCKED) {
+                    if (mindDecision.needsCloudConsent()
+                            && ensureCloudConsentForRoute(mindDecision, cancel)) {
+                        mindDecision = centralMind.decide(
+                            question, imageToSend != null);
+                    }
+                    if (mindDecision.route == DeviCentralMind.Route.BLOCKED) {
+                        final String blocked = mindDecision.needsCloudConsent()
+                            ? "Cloud consent नहीं दी गई; request नहीं भेजी गई।"
+                            : mindDecision.reason
+                                + "। अभी कोई डेटा Cloud पर नहीं भेजा गया। "
+                                + "यदि यह सामान्य सवाल है तो Settings → AI & API में "
+                                + "Cloud और Paid API consent ON करें।";
+                        runOnUiThread(() -> status.setText(blocked));
+                        appendWebChatMessage("Devi", blocked, true);
+                        return;
+                    }
+                }
+
+                if (mindDecision.route == DeviCentralMind.Route.LOCAL_RULE) {
+                    final String localAnswer = mindDecision.localAnswer == null
+                        ? "ठीक है।" : mindDecision.localAnswer;
+                    try {
+                        memoryDb.saveChat("आप", question, currentConversationId);
+                        long answerId = memoryDb.saveChat(
+                            "Devi", localAnswer, currentConversationId);
+                        appendWebChatMessage("Devi", localAnswer, true,
+                            String.valueOf(answerId));
+                    } catch (Exception ignored) {
+                        appendWebChatMessage("Devi", localAnswer, true);
+                    }
+                    runOnUiThread(() -> status.setText("स्थानीय उत्तर तैयार।"));
+                    return;
+                }
+
                 String explicitMemoryFact = extractExplicitMemoryFact(question);
                 String memorySaveNotice = "";
 
@@ -2469,34 +2475,69 @@ public class MainActivity extends ComponentActivity {
                         memorySaveError);
                 }
 
-                String answer;
+                String answer = null;
                 if (mindDecision.route == DeviCentralMind.Route.LOCAL_LLM) {
-                    String systemPrompt = readAssetText("devi_personality_master_prompt.txt")
-                        + languageInstruction() + personalizationPrompt();
-                    boolean pythonMemorySync = localMindClient.isPythonMindEndpoint()
-                        && prefs.getBoolean("python_mind_memory_sync", false);
-                    String localContext = memoryContext;
-                    if (pythonMemorySync) {
-                        int recentMarker = memoryContext.lastIndexOf("\nRECENT CONVERSATION:\n");
-                        if (recentMarker >= 0) localContext = "Recent conversation from Devi SQLite:\n"
-                            + memoryContext.substring(recentMarker + "\nRECENT CONVERSATION:\n".length());
-                        int memoryCount = memoryDb.getMemoryCount();
-                        for (int offset = 0; offset < memoryCount; offset += 64) {
-                            localMindClient.syncAndroidMemories(memoryDb.exportMemoriesForMind(offset, 64));
+                    try {
+                        String systemPrompt = readAssetText("devi_personality_master_prompt.txt")
+                            + languageInstruction() + personalizationPrompt();
+                        boolean pythonMemorySync = localMindClient.isPythonMindEndpoint()
+                            && prefs.getBoolean("python_mind_memory_sync", false);
+                        String localContext = memoryContext;
+                        if (pythonMemorySync) {
+                            int recentMarker = memoryContext.lastIndexOf("\nRECENT CONVERSATION:\n");
+                            if (recentMarker >= 0) localContext = "Recent conversation from Devi SQLite:\n"
+                                + memoryContext.substring(recentMarker + "\nRECENT CONVERSATION:\n".length());
+                            int memoryCount = memoryDb.getMemoryCount();
+                            for (int offset = 0; offset < memoryCount; offset += 64) {
+                                localMindClient.syncAndroidMemories(memoryDb.exportMemoriesForMind(offset, 64));
+                            }
                         }
+                        answer = localModelClient.generate(systemPrompt + "\n\nLocal context: " + localContext,
+                                question, 1536, 0.35f, currentConversationId);
+                        if (answer == null || answer.trim().isEmpty()) {
+                            throw new Exception("स्थानीय model ने खाली जवाब दिया");
+                        }
+                    } catch (Exception localError) {
+                        boolean cloudAllowed =
+                            prefs.getBoolean("cloud_use_consent", false)
+                            && prefs.getBoolean("paid_api_consent", false);
+                        if (!cloudAllowed || key.isEmpty()) {
+                            throw localError;
+                        }
+                        // Explicit cloud consent + key exist: fall back to the
+                        // tool-aware cloud orchestrator.
+                        answer = null;
                     }
-                    answer = localModelClient.generate(systemPrompt + "\n\nLocal context: " + localContext,
-                            question, 1536, 0.35f, currentConversationId);
-                } else {
-                    String systemPrompt = loadDeviMasterPrompt() + "\n\n"
-                        + "नीचे तुम्हारी स्थानीय बातचीत की Memory है। इसे संदर्भ की तरह उपयोग करो; "
-                        + "गलत या विरोधाभासी जानकारी को तथ्य मत मानो।\n" + memoryContext;
-                    String imageData = imageToSend == null ? null : bitmapToBase64(imageToSend);
-                    answer = providerManager.generate(
-                        key, selectedModel, systemPrompt, question, imageData);
                 }
 
-                final String finalAnswer = answer;
+                if (mindDecision.route == DeviCentralMind.Route.CLOUD
+                        || mindDecision.route == DeviCentralMind.Route.LOCAL_LLM) {
+                    if (answer == null) {
+                        if (key.isEmpty()) {
+                            final String message = "पहले Settings में Gemini API Key सेव करें।";
+                            runOnUiThread(() -> status.setText(message));
+                            appendWebChatMessage("Devi", message, true);
+                            if (requestWasVoiceLive && voiceLive
+                                    && requestVoiceSessionId == voiceSessionId) {
+                                runOnUiThread(() -> scheduleVoiceListening(
+                                    requestVoiceSessionId, 1200));
+                            }
+                            return;
+                        }
+                        String basePrompt = loadDeviMasterPrompt() + "\n\n"
+                            + "नीचे तुम्हारी स्थानीय बातचीत की Memory है। इसे संदर्भ की तरह उपयोग करो; "
+                            + "गलत या विरोधाभासी जानकारी को तथ्य मत मानो।\n" + memoryContext;
+                        String imageData = imageToSend == null ? null : bitmapToBase64(imageToSend);
+                        answer = runCloudVoiceOrchestration(
+                            basePrompt, question, imageData, key, selectedModel,
+                            cancel, requestVoiceSessionId);
+                    }
+                }
+
+                if (answer == null || answer.trim().isEmpty()) {
+                    throw new Exception("जवाब खाली रहा");
+                }
+                final String finalAnswer = answer.trim();
                 final String finalSpokenAnswer = voiceMind.prepareForSpeechWithLocalModel(localModelClient, finalAnswer);
 
                 long finalAnswerId = -1;
@@ -2530,18 +2571,95 @@ public class MainActivity extends ComponentActivity {
                     }
                 });
             } catch (Exception e) {
+                if (cancel.isCancelled()) return;
                 String error = e.getMessage() == null ? "अज्ञात त्रुटि" : e.getMessage();
                 runOnUiThread(() -> {
                     status.setText("त्रुटि: " + error);
-                    appendWebChatMessage("Devi", "अभी जवाब नहीं मिल पाया। API Key, इंटरनेट और मॉडल जाँचें।", true);
+                    appendWebChatMessage("Devi", "अभी जवाब नहीं मिल पाया: " + error, true);
                     if (requestWasVoiceLive && voiceLive
                             && requestVoiceSessionId == voiceSessionId) {
                         status.setText("जवाब नहीं मिला। Voice Live फिर से सुन रही हूँ...");
                         scheduleVoiceListening(requestVoiceSessionId, 1200);
                     }
                 });
+            } finally {
+                activeRequestCancel.compareAndSet(cancel, null);
             }
         });
+    }
+
+    /**
+     * Tool-aware native/voice cloud path. Uses the same orchestrator as
+     * WebView chat so real AntiGem results are returned to Gemini and the
+     * final answer reflects actual execution.
+     */
+    private String runCloudVoiceOrchestration(String baseSystemPrompt,
+                                              String question, String imageData,
+                                              String key, String model,
+                                              DeviToolOrchestrator.CancellationSignal cancel,
+                                              int requestVoiceSessionId)
+            throws Exception {
+        if (cancel != null && cancel.isCancelled()) {
+            throw new Exception("अनुरोध रद्द किया गया।");
+        }
+        String systemPrompt = baseSystemPrompt + "\n\n"
+            + DeviToolRegistry.aiContext(
+                DeviToolRegistry.build(toolEnvironment()));
+        DeviToolOrchestrator.Listener listener =
+            new DeviToolOrchestrator.Listener() {
+                @Override public void onProgress(String message) {
+                    runOnUiThread(() -> status.setText(message == null
+                        ? "Tool चल रहा है..." : message));
+                }
+                @Override public void onToolResult(String toolId, String action,
+                                                   DeviToolOrchestrator.ToolOutcome outcome) {
+                    android.util.Log.i("DeviOrchestrator",
+                        "voice tool=" + toolId + " action=" + action
+                            + " ok=" + outcome.ok
+                            + " consentDenied=" + outcome.consentDenied);
+                    String note = (outcome.ok ? "✅ " : "⚠️ ")
+                        + toolId + " › " + action;
+                    runOnUiThread(() -> status.setText(note));
+                }
+            };
+        DeviToolOrchestrator.Brain brain = (system, contents) -> {
+            if (cancel != null && cancel.isCancelled()) {
+                throw new Exception("अनुरोध रद्द किया गया।");
+            }
+            return providerManager.generateConversation(key, model, system, contents);
+        };
+        DeviToolOrchestrator.ToolRunner runner = (toolId, action, params) -> {
+            if (cancel != null && cancel.isCancelled()) {
+                return DeviToolOrchestrator.ToolOutcome.cancelled("अनुरोध रद्द किया गया।");
+            }
+            String message = executeToolAction(toolId, action, params);
+            if (cancel != null && cancel.isCancelled()) {
+                return DeviToolOrchestrator.ToolOutcome.cancelled(
+                    message == null || message.isEmpty()
+                        ? "अनुरोध रद्द किया गया।" : message);
+            }
+            return DeviToolOrchestrator.ToolOutcome.fromToolMessage(message);
+        };
+        DeviToolOrchestrator.Result result = toolOrchestrator.run(
+            systemPrompt, question, imageData, brain, runner, listener, cancel,
+            DeviToolOrchestrator.DEFAULT_DEADLINE_MS);
+        if (result.cancelled || (cancel != null && cancel.isCancelled())) {
+            throw new Exception("अनुरोध रद्द किया गया।");
+        }
+        if (!result.ok) {
+            throw new Exception(result.error.isEmpty()
+                ? "Gemini request असफल" : result.error);
+        }
+        geminiConnectionVerified = true;
+        StringBuilder finalText = new StringBuilder(result.answer);
+        if (result.toolCalls > 0) {
+            finalText.append("\n\n— Verified tool results —");
+            for (DeviToolOrchestrator.ToolOutcome outcome : result.outcomes) {
+                finalText.append('\n').append(outcome.ok ? "✅ " : "⚠️ ")
+                    .append(truncateToolText(outcome.message, 800));
+            }
+        }
+        return finalText.toString();
     }
 
     private String extractExplicitMemoryFact(String question) {
