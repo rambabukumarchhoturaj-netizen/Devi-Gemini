@@ -69,6 +69,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends ComponentActivity {
     private static final int REQ_AUDIO_PERMISSION = 103;
@@ -80,6 +81,13 @@ public class MainActivity extends ComponentActivity {
     private DeviThemePalette themePalette;
     private DeviSecretStore secretStore;
     private DeviGeminiClient providerManager;
+    private final ExecutorService connectionTestExecutor =
+        Executors.newCachedThreadPool();
+    private final AtomicBoolean geminiTestRunning = new AtomicBoolean(false);
+    private final AtomicInteger geminiTestToken = new AtomicInteger(0);
+    private volatile String geminiTestPhase = "";
+    private volatile boolean geminiTestFailed = false;
+    private volatile long geminiTestDurationMs = 0L;
 
     private FrameLayout pageHost;
     private LinearLayout heartbeatPage;
@@ -605,6 +613,108 @@ public class MainActivity extends ComponentActivity {
         }
     }
 
+    private void invalidateGeminiTestState() {
+        geminiTestToken.incrementAndGet();
+        geminiTestRunning.set(false);
+        geminiTestPhase = "";
+        geminiTestFailed = false;
+        geminiTestDurationMs = 0L;
+    }
+
+    private void updateGeminiTestPhase(int token, String phase) {
+        if (!geminiTestRunning.get() || token != geminiTestToken.get()) return;
+        geminiTestPhase = phase == null ? "" : phase;
+        sendGeminiState("Gemini test चल रहा है · " + geminiTestPhase + "…");
+    }
+
+    /**
+     * Runs the fast connection test off the chat executor so it never waits
+     * behind a long chat/voice request. Progress states are pushed to the
+     * WebView immediately, and only the newest test may update the status.
+     */
+    private void startGeminiTest() {
+        final String key = savedGeminiKey();
+        if (key.isEmpty()) {
+            sendGeminiMessage("पहले Gemini API key सेव करें।", true);
+            return;
+        }
+        if (!geminiTestRunning.compareAndSet(false, true)) {
+            String phase = geminiTestPhase == null || geminiTestPhase.isEmpty()
+                ? "" : " · " + geminiTestPhase;
+            sendGeminiState("Gemini test पहले से चल रहा है" + phase + "…");
+            return;
+        }
+        final int token = geminiTestToken.incrementAndGet();
+        final String savedModel = savedGeminiModel();
+        geminiTestFailed = false;
+        geminiTestDurationMs = 0L;
+        geminiTestPhase = savedModel.isEmpty()
+            ? "Models load + Gemini reply जाँच"
+            : "Gemini reply की जाँच";
+        final long startedAt = android.os.SystemClock.elapsedRealtime();
+        sendGeminiState("Gemini test शुरू · " + geminiTestPhase + "…");
+        connectionTestExecutor.execute(() -> {
+            try {
+                String resolved = savedModel;
+                boolean autoSelected = false;
+                if (resolved.isEmpty()) {
+                    updateGeminiTestPhase(token, "Models load हो रहे हैं");
+                    java.util.List<GeminiModelCatalog.Model> models =
+                        providerManager.discoverTextChatModelsFast(key);
+                    discoveredTextModels = models;
+                    resolved = GeminiModelCatalog.pickDefaultTextModel(models);
+                    if (resolved.isEmpty()) {
+                        throw new Exception(
+                            "इस API key पर कोई compatible text chat model नहीं मिला।");
+                    }
+                    autoSelected = true;
+                }
+                updateGeminiTestPhase(token, "Gemini reply की जाँच");
+                try {
+                    providerManager.testConnection(key, resolved);
+                } catch (DeviGeminiClient.ApiException apiError) {
+                    if (apiError.code == 404 && !autoSelected) {
+                        updateGeminiTestPhase(token, "Model सूची refresh");
+                        try {
+                            discoveredTextModels =
+                                providerManager.discoverTextChatModelsFast(key);
+                        } catch (Exception ignored) { }
+                    }
+                    throw apiError;
+                }
+                if (token != geminiTestToken.get() || !key.equals(savedGeminiKey())) {
+                    return;
+                }
+                long elapsed = android.os.SystemClock.elapsedRealtime() - startedAt;
+                prefs.edit().putString("gemini_model", resolved).apply();
+                geminiConnectionVerified = true;
+                geminiTestFailed = false;
+                geminiTestDurationMs = elapsed;
+                geminiTestPhase = "";
+                geminiTestRunning.set(false);
+                String seconds = String.format(
+                    Locale.US, "%.1fs", elapsed / 1000.0);
+                String note = autoSelected
+                    ? "Gemini connection सफल · model auto-select: "
+                        + resolved + " · " + seconds
+                    : "Gemini connection सफल · " + resolved + " · " + seconds;
+                sendGeminiState(note);
+            } catch (Exception error) {
+                if (token != geminiTestToken.get() || !key.equals(savedGeminiKey())) {
+                    return;
+                }
+                geminiConnectionVerified = false;
+                geminiTestFailed = true;
+                geminiTestPhase = "";
+                geminiTestDurationMs =
+                    android.os.SystemClock.elapsedRealtime() - startedAt;
+                geminiTestRunning.set(false);
+                sendGeminiState(null);
+                sendGeminiMessage(geminiErrorMessage(error), true);
+            }
+        });
+    }
+
     private final class HeartbeatJavascriptBridge {
         @android.webkit.JavascriptInterface
         public void sendMessage(String text) {
@@ -628,11 +738,13 @@ public class MainActivity extends ComponentActivity {
                 sendGeminiMessage("API key खाली या बहुत लंबी है।", true);
                 return;
             }
-            apiCheckExecutor.execute(() -> {
+            connectionTestExecutor.execute(() -> {
                 if (secretStore.put("gemini_key", clean)) {
                     prefs.edit().remove("gemini_key").apply();
+                    invalidateGeminiTestState();
                     geminiConnectionVerified = false;
-                    sendGeminiState("API key सुरक्षित रूप से सेव हो गई। अब Test करें।");
+                    sendGeminiState("API key सुरक्षित रूप से सेव हो गई · Gemini test शुरू…");
+                    startGeminiTest();
                 } else {
                     sendGeminiMessage(
                         "API key सुरक्षित storage में सेव नहीं हो सकी।", true);
@@ -646,9 +758,10 @@ public class MainActivity extends ComponentActivity {
                 .setTitle("Gemini key हटाएँ?")
                 .setMessage("Key इस फोन के encrypted storage से हट जाएगी। Chat और Voice तब तक काम नहीं करेंगे जब तक नई key सेव न हो।")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Remove", (d, w) -> apiCheckExecutor.execute(() -> {
+                .setPositiveButton("Remove", (d, w) -> connectionTestExecutor.execute(() -> {
                     secretStore.remove("gemini_key");
                     prefs.edit().remove("gemini_key").apply();
+                    invalidateGeminiTestState();
                     geminiConnectionVerified = false;
                     sendGeminiState("API key हटा दी गई।");
                 }))
@@ -657,34 +770,7 @@ public class MainActivity extends ComponentActivity {
 
         @android.webkit.JavascriptInterface
         public void testGemini() {
-            final String key = savedGeminiKey();
-            if (key.isEmpty()) {
-                sendGeminiMessage("पहले Gemini API key सेव करें।", true);
-                return;
-            }
-            final String model = savedGeminiModel();
-            sendGeminiState("Gemini connection test चल रहा है…");
-            apiCheckExecutor.execute(() -> {
-                try {
-                    java.util.List<GeminiModelCatalog.Model> models =
-                        providerManager.discoverTextChatModels(key);
-                    discoveredTextModels = models;
-                    String resolved =
-                        GeminiModelCatalog.resolveSelection(model, models);
-                    if (resolved.isEmpty()) {
-                        geminiConnectionVerified = false;
-                        sendGeminiState("चुना हुआ model अब text chat के लिए उपलब्ध नहीं है। Models में से नया model चुनें।");
-                        return;
-                    }
-                    providerManager.testConnection(key, resolved);
-                    geminiConnectionVerified = true;
-                    prefs.edit().putString("gemini_model", resolved).apply();
-                    sendGeminiState("Gemini connection सफल · " + resolved);
-                } catch (Exception e) {
-                    geminiConnectionVerified = false;
-                    sendGeminiMessage(geminiErrorMessage(e), true);
-                }
-            });
+            startGeminiTest();
         }
 
         @android.webkit.JavascriptInterface
@@ -739,6 +825,7 @@ public class MainActivity extends ComponentActivity {
                 return;
             }
             prefs.edit().putString("gemini_model", id).apply();
+            invalidateGeminiTestState();
             geminiConnectionVerified = false;
             sendGeminiState("Model चुना गया: " + id + " · अब Test करें।");
         }
@@ -1182,7 +1269,7 @@ public class MainActivity extends ComponentActivity {
                 .put("toolsTotal", tools.size())
                 .put("toolsAvailable", available)
                 .put("internet", env.internetAvailable)
-                .put("appVersion", "3.6-gemini")
+                .put("appVersion", "3.6.1-gemini")
                 .put("permissions", new JSONObject()
                     .put("microphone", env.microphoneGranted
                         ? "granted" : "denied")
@@ -1806,6 +1893,10 @@ public class MainActivity extends ComponentActivity {
         data.put("model", savedGeminiModel());
         data.put("chatStatus", geminiApiStatusText());
         data.put("voiceStatus", liveVoiceStatusText());
+        data.put("testRunning", geminiTestRunning.get());
+        data.put("testPhase", geminiTestPhase);
+        data.put("testFailed", geminiTestFailed);
+        data.put("testDurationMs", geminiTestDurationMs);
         if (note != null) data.put("note", note);
 
         JSONArray models = new JSONArray();
@@ -2150,7 +2241,13 @@ public class MainActivity extends ComponentActivity {
     }
 
     private String geminiApiStatusText() {
+        if (geminiTestRunning.get()) {
+            String phase = geminiTestPhase == null || geminiTestPhase.trim().isEmpty()
+                ? "जाँच" : geminiTestPhase;
+            return "Testing · " + phase;
+        }
         if (!geminiKeyReady()) return "Pending · Gemini API key सेव नहीं है";
+        if (geminiTestFailed) return "Unavailable · Test असफल, दोबारा Test करें";
         if (!geminiConnectionVerified) return "Pending · Key saved, Test बाकी";
         return "Connected · " + savedGeminiModel();
     }
@@ -2179,7 +2276,9 @@ public class MainActivity extends ComponentActivity {
             return "Pending · Paid API consent";
         }
         if (!geminiKeyReady()) return "Pending · Gemini API key";
-        if (!geminiConnectionVerified) return "Pending · Gemini key saved, Test बाकी";
+        if (!geminiConnectionVerified) return geminiTestFailed
+            ? "Unavailable · Gemini test failed, दोबारा Test करें"
+            : "Pending · Gemini key saved, Test बाकी";
         String voice = prefs.getString("gemini_tts_voice", "");
         if (geminiTtsVerified && voice != null && !voice.trim().isEmpty()) {
             return "Connected · Android STT + Gemini AI + Gemini TTS";
@@ -3444,6 +3543,7 @@ public class MainActivity extends ComponentActivity {
         stopVoicePreview();
         if (antiGemEngine != null) antiGemEngine.stop();
         apiCheckExecutor.shutdownNow();
+        connectionTestExecutor.shutdownNow();
         wakeWordSetupExecutor.shutdownNow();
         voiceLive = false;
         voiceSessionId++;

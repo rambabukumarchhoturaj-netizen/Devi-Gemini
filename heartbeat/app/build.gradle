@@ -15,8 +15,8 @@ android {
             ? 'com.devi.gemini.antigemtest' : 'com.devi.gemini'
         minSdk 24
         targetSdk 35
-        versionCode 41
-        versionName sideBySide ? '3.6-gemini-antigemtest' : '3.6-gemini'
+        versionCode 42
+        versionName sideBySide ? '3.6.1-gemini-antigemtest' : '3.6.1-gemini'
         manifestPlaceholders = [
             appLabel: sideBySide ? 'DEVI AntiGem Test' : 'Devi Gemini'
         ]

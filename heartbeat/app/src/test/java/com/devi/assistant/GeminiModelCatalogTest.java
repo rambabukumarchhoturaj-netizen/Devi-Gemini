@@ -123,4 +123,19 @@ public class GeminiModelCatalogTest {
             "gemini-test", "", Arrays.asList("generateContent"), 0, 0);
         assertEquals("gemini-test", model.readableName());
     }
+    @Test
+    public void defaultModelPrefersFastStableTextModelAndNeverAudio() throws Exception {
+        List<GeminiModelCatalog.Model> text = GeminiModelCatalog.filter(
+            GeminiModelCatalog.parse(MODELS_JSON),
+            GeminiModelCatalog.Task.TEXT_CHAT);
+        assertEquals("gemini-2.5-flash",
+            GeminiModelCatalog.pickDefaultTextModel(text));
+        assertTrue(GeminiModelCatalog.pickDefaultTextModel(
+            java.util.Collections.emptyList()).isEmpty());
+        List<GeminiModelCatalog.Model> tts = GeminiModelCatalog.filter(
+            GeminiModelCatalog.parse(MODELS_JSON),
+            GeminiModelCatalog.Task.TEXT_TO_SPEECH);
+        assertEquals("", GeminiModelCatalog.pickDefaultTextModel(tts));
+    }
+
 }

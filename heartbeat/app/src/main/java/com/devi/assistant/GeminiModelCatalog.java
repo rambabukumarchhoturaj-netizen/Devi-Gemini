@@ -137,6 +137,39 @@ public final class GeminiModelCatalog {
     }
 
     /**
+     * Picks a fast, stable text model only when the user has never selected a
+     * model for this key. A saved-but-unavailable model must not be silently
+     * replaced; the caller reports this choice explicitly.
+     */
+    public static String pickDefaultTextModel(List<Model> compatible) {
+        if (compatible == null || compatible.isEmpty()) return "";
+        String[] priority = {
+            "gemini-2.5-flash-lite", "gemini-2.5-flash",
+            "gemini-2.0-flash-lite", "gemini-2.0-flash",
+            "gemini-1.5-flash", "gemini-1.5-pro"
+        };
+        for (String wanted : priority) {
+            for (Model model : compatible) {
+                if (model != null && wanted.equals(normalizeId(model.id))
+                        && isTextChatId(model.id)) {
+                    return wanted;
+                }
+            }
+        }
+        for (Model model : compatible) {
+            String id = model == null ? "" : normalizeId(model.id);
+            if (id.isEmpty() || !isTextChatId(id)) continue;
+            if (!id.contains("preview") && !id.contains("experimental")) {
+                return model.id;
+            }
+        }
+        for (Model model : compatible) {
+            if (model != null && isTextChatId(model.id)) return model.id;
+        }
+        return "";
+    }
+
+    /**
      * Conservative ID guard used before every text request. It rejects audio,
      * image, embedding, live and video families even when models.list is stale.
      */

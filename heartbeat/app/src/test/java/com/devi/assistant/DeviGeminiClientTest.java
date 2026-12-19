@@ -99,4 +99,43 @@ public class DeviGeminiClientTest {
         assertEquals("", DeviGeminiClient.normalizeModel(null));
         assertEquals("", DeviGeminiClient.normalizeModel("  "));
     }
+    @Test
+    public void fastTestRequestIsOneTinyZeroTemperatureProbe() throws Exception {
+        org.json.JSONObject body = DeviGeminiClient.buildFastTestRequest();
+        assertFalse(body.has("systemInstruction"));
+        org.json.JSONArray contents = body.getJSONArray("contents");
+        assertEquals(1, contents.length());
+        String prompt = contents.getJSONObject(0).getJSONArray("parts")
+            .getJSONObject(0).getString("text");
+        assertTrue(prompt.contains("OK"));
+        org.json.JSONObject config = body.getJSONObject("generationConfig");
+        assertEquals(64, config.getInt("maxOutputTokens"));
+        assertEquals(0, config.getInt("temperature"));
+        assertEquals(1, config.getInt("candidateCount"));
+    }
+
+    @Test
+    public void fastTestAnswerAcceptsReplyAndTinyBudgetButRejectsBlock() throws Exception {
+        assertEquals("OK", DeviGeminiClient.extractTestAnswer(
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"OK\"}]}}]}"));
+        assertEquals("OK", DeviGeminiClient.extractTestAnswer(
+            "{\"candidates\":[{\"finishReason\":\"MAX_TOKENS\"}]}"));
+        assertEquals("OK", DeviGeminiClient.extractTestAnswer(
+            "{\"candidates\":[{\"finishReason\":\"STOP\"}]}"));
+        try {
+            DeviGeminiClient.extractTestAnswer(
+                "{\"promptFeedback\":{\"blockReason\":\"SAFETY\"}}");
+            org.junit.Assert.fail("blocked probe must throw");
+        } catch (Exception error) {
+            assertTrue(error.getMessage().contains("SAFETY"));
+        }
+        try {
+            DeviGeminiClient.extractTestAnswer(
+                "{\"candidates\":[{\"finishReason\":\"SAFETY\"}]}");
+            org.junit.Assert.fail("safety finish must throw");
+        } catch (Exception error) {
+            assertTrue(error.getMessage().contains("SAFETY"));
+        }
+    }
+
 }

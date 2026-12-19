@@ -69,6 +69,7 @@
      return "status-connected";
    }
    if(value.indexOf("pending") === 0 || value.indexOf("configured") === 0
+      || value.indexOf("testing") === 0 || value.indexOf("checking") === 0
       || value.indexOf("off") === 0){
      return "status-pending";
    }
@@ -146,6 +147,31 @@
  function actionButton(label, id, kind){
    return `<button type="button" id="${id}"
      class="devi-action-button${kind ? " " + kind : ""}">${escapeHtml(label)}</button>`;
+ }
+
+ function geminiTestText(){
+   if(state.testRunning){
+     const phase = state.testPhase ? String(state.testPhase) : "जाँच";
+     return "Testing · " + phase + "…";
+   }
+   if(state.testFailed) return "Failed · दोबारा Test करें";
+   if(String(state.chatStatus || "").indexOf("Connected") === 0){
+     const ms = Number(state.testDurationMs);
+     if(isFinite(ms) && ms > 0){
+       return "OK · " + (ms / 1000).toFixed(1) + "s";
+     }
+     return "OK";
+   }
+   return "Not tested";
+ }
+
+ function geminiTestTone(){
+   if(state.testRunning) return "Pending";
+   if(state.testFailed) return "Unavailable";
+   if(String(state.chatStatus || "").indexOf("Connected") === 0){
+     return "Available";
+   }
+   return "Pending";
  }
 
  /* ------------------------------ pages ------------------------------ */
@@ -226,7 +252,7 @@
    return pageShell("App जानकारी", "Build और architecture",
      `<section class="devi-settings-card">
         ${statusRow("App", "advAppName", "DEVI Gemini")}
-        ${statusRow("Version", "advAppVersion", "3.6-gemini (41)")}
+        ${statusRow("Version", "advAppVersion", "3.6.1-gemini (42)")}
         ${statusRow("UI", "advAppUi", "Heartbeat WebView")}
         ${statusRow("AI engine", "advAppEngine", "Gemini only")}
         ${statusRow("Tool registry", "advAppTools",
@@ -330,6 +356,7 @@
             : "API key सेव नहीं है।",
           state.keySaved ? "Available" : "Unavailable")}
         ${statusRow("Chat", "geminiChatStatus", state.chatStatus || "…")}
+        ${statusRow("Connection Test", "geminiTestStatus", geminiTestText(), geminiTestTone())}
         ${statusRow("TTS", "geminiVoiceStatus", state.voiceStatus || "…")}
         ${statusRow("Model", "geminiModelState", state.model || "कोई model चुना नहीं")}
       </section>
@@ -358,8 +385,10 @@
           ${actionButton("🔍 टेस्ट करें", "geminiTestKey")}
         </div>
         ${statusRow("Chat", "geminiChatStatus", state.chatStatus || "…")}
-        <p class="devi-small-note">Key सिर्फ Android Keystore-backed storage में
-        जाती है। यह JS, UI या logs में वापस नहीं पढ़ी जाती।</p>
+        ${statusRow("Connection Test", "geminiTestStatus", geminiTestText(), geminiTestTone())}
+        <p class="devi-small-note">Key सेव करते ही fast test अपने आप शुरू होता है।
+        Key सिर्फ Android Keystore-backed storage में जाती है; यह JS, UI या logs
+        में वापस नहीं पढ़ी जाती।</p>
       </section>`);
  }
 
@@ -367,10 +396,12 @@
    return pageShell("Connection Test", "असली API call, fake success नहीं",
      `<section class="devi-settings-card">
         ${statusRow("Chat", "geminiChatStatus", state.chatStatus || "…")}
+        ${statusRow("Connection Test", "geminiTestStatus", geminiTestText(), geminiTestTone())}
         ${statusRow("Natural Voice", "geminiVoiceStatus", state.voiceStatus || "…")}
-        <p class="devi-small-note">Test चलाने पर असली Gemini endpoint पर request
-        जाती है। Success सिर्फ तभी दिखेगा जब API सच में जवाब दे; key न होने या
-        quota/network fail होने पर error ही दिखेगा।</p>
+        <p class="devi-small-note">Test अब saved text model पर सिर्फ एक छोटी असली
+        Gemini request भेजता है (model list दोबारा download नहीं होती), इसलिए
+        status तुरंत Testing → OK/Failed होता है। Success सिर्फ असली API जवाब पर
+        दिखता है; key न होने या quota/network fail होने पर error ही दिखता है।</p>
         <div class="devi-action-row">
           ${actionButton("🔍 Test Connection", "geminiTestKey", "primary")}
           ${actionButton("↻ Status refresh", "aiTestRefresh")}
@@ -844,6 +875,7 @@
          return;
        }
        pendingSave = true;
+       setNote("API key सेव हो रही है · Gemini test अपने आप शुरू होगा…", false);
        if(bridgeCall("saveGeminiKey", value) === null){
          pendingSave = false;
          setNote("Android bridge उपलब्ध नहीं है; key सेव नहीं हुई।", true);
@@ -852,8 +884,9 @@
    }
    if(el("geminiTestKey")){
      el("geminiTestKey").onclick = ()=>{
-       setText("geminiChatStatus", "Chat: Pending · Testing…", "Pending");
-       setNote("Gemini connection test चल रहा है…", false);
+       setText("geminiChatStatus", "Testing · शुरुआत…", "Testing");
+       setText("geminiTestStatus", "Testing · शुरुआत…", "Pending");
+       setNote("Gemini test शुरू · fast single request…", false);
        bridgeCall("testGemini");
      };
    }
@@ -1145,6 +1178,7 @@
        : "API key सेव नहीं है।",
      state.keySaved ? "Available" : "Unavailable");
    setText("geminiChatStatus", state.chatStatus || "…", state.chatStatus);
+   setText("geminiTestStatus", geminiTestText(), geminiTestTone());
    setText("geminiVoiceStatus", state.voiceStatus || "…", state.voiceStatus);
    setText("geminiModelState", state.model || "कोई model चुना नहीं",
      state.model ? "Available" : "Pending");
@@ -1281,6 +1315,9 @@
 
    if(data.type === "state"){
      applyState(data);
+     if(typeof data.note === "string" && data.note.length){
+       setNote(data.note, data.noteError === true);
+     }
    }else if(data.type === "message"){
      if(data.error) pendingSave = false;
      setNote(data.text, data.error);

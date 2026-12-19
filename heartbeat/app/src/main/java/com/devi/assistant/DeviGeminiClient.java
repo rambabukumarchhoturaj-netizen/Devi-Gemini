@@ -9,8 +9,11 @@ import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.net.ConnectException;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 
@@ -18,6 +21,11 @@ import java.util.List;
 public final class DeviGeminiClient {
     private static final String BASE_URL =
         "https://generativelanguage.googleapis.com/v1beta";
+    private static final int CONNECT_TIMEOUT_MS = 20000;
+    private static final int READ_TIMEOUT_MS = 90000;
+    // Connection test must finish quickly even on a poor mobile network.
+    private static final int TEST_CONNECT_TIMEOUT_MS = 5000;
+    private static final int TEST_READ_TIMEOUT_MS = 12000;
 
     public static final class ApiException extends Exception {
         public final int code;
@@ -30,8 +38,36 @@ public final class DeviGeminiClient {
 
     public List<GeminiModelCatalog.Model> discoverModels(String key)
             throws Exception {
+        return discoverModelsWithTimeout(
+            requireKey(key), CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+    }
+
+    /**
+     * Fast one-page model list used by the connection test only when no
+     * model is saved yet or a saved model returns HTTP 404.
+     */
+    public List<GeminiModelCatalog.Model> discoverTextChatModelsFast(String key)
+            throws Exception {
         String cleanKey = requireKey(key);
-        HttpURLConnection c = open(BASE_URL + "/models", "GET", cleanKey);
+        try {
+            return GeminiModelCatalog.filter(
+                discoverModelsWithTimeout(cleanKey,
+                    TEST_CONNECT_TIMEOUT_MS, TEST_READ_TIMEOUT_MS),
+                GeminiModelCatalog.Task.TEXT_CHAT);
+        } catch (SocketTimeoutException timeout) {
+            throw new Exception("Models load timeout (network धीमा है)। दोबारा Test करें।");
+        } catch (UnknownHostException host) {
+            throw new Exception("Internet/network उपलब्ध नहीं है (DNS fail)। Connection जाँचें।");
+        } catch (ConnectException connect) {
+            throw new Exception("Gemini server से connection नहीं बना; internet जाँचें।");
+        }
+    }
+
+    private List<GeminiModelCatalog.Model> discoverModelsWithTimeout(
+            String cleanKey, int connectTimeoutMs, int readTimeoutMs)
+            throws Exception {
+        HttpURLConnection c = open(BASE_URL + "/models?pageSize=1000",
+            "GET", cleanKey, connectTimeoutMs, readTimeoutMs);
         try {
             int code = c.getResponseCode();
             String response = readBody(c);
@@ -83,26 +119,106 @@ public final class DeviGeminiClient {
         return all;
     }
 
+    /**
+     * Fast real connection test: sends one tiny generateContent request to the
+     * selected text model with short timeouts and no retry/list download.
+     * Success is still only reported on a real 2xx Gemini response.
+     */
     public void testConnection(String key, String model) throws Exception {
         String cleanKey = requireKey(key);
-        String selected = normalizeModel(model);
-        if (selected.isEmpty()) {
-            throw new Exception("पहले Settings में Gemini text model चुनें।");
+        String selected = requireTextModel(model);
+        try {
+            String answer = generateTestOnce(cleanKey, selected);
+            if (answer == null || answer.trim().isEmpty()) {
+                throw new Exception("कनेक्शन मिला, लेकिन model ने जवाब नहीं दिया।");
+            }
+        } catch (ApiException error) {
+            if (error.code == 404) {
+                throw new ApiException(404, "चुना हुआ Gemini model '" + selected
+                    + "' उपलब्ध नहीं है (HTTP 404)। Models refresh करके नया model चुनें।");
+            }
+            throw error;
         }
+    }
 
-        List<GeminiModelCatalog.Model> models =
-            discoverTextChatModels(cleanKey);
-        if (GeminiModelCatalog.resolveSelection(selected, models).isEmpty()) {
-            throw new Exception("चुना हुआ Gemini model '" + selected
-                + "' इस API key पर text chat के लिए उपलब्ध नहीं है। "
-                + "Models refresh करके दूसरा model चुनें।");
+    private String generateTestOnce(String key, String model) throws Exception {
+        String endpoint = BASE_URL + "/models/" + Uri.encode(model)
+            + ":generateContent";
+        HttpURLConnection c = open(endpoint, "POST", key,
+            TEST_CONNECT_TIMEOUT_MS, TEST_READ_TIMEOUT_MS);
+        try {
+            c.setDoOutput(true);
+            c.setRequestProperty(
+                "Content-Type", "application/json; charset=utf-8");
+            write(c, buildFastTestRequest().toString());
+            int code = c.getResponseCode();
+            String response = readBody(c);
+            requireSuccess(code, response, key);
+            return extractTestAnswer(response);
+        } catch (SocketTimeoutException timeout) {
+            throw new Exception("Gemini test timeout (network धीमा है)। दोबारा Test करें।");
+        } catch (UnknownHostException host) {
+            throw new Exception("Internet/network उपलब्ध नहीं है (DNS fail)। Connection जाँचें।");
+        } catch (ConnectException connect) {
+            throw new Exception("Gemini server से connection नहीं बना; internet जाँचें और दोबारा Test करें।");
+        } finally {
+            c.disconnect();
         }
+    }
 
-        String answer = generate(cleanKey, selected,
-            "Reply with OK only.", "Connection test", null);
-        if (answer.trim().isEmpty()) {
-            throw new Exception("कनेक्शन मिला, लेकिन model ने जवाब नहीं दिया।");
+    /** Minimal probe payload so a thinking model answers quickly. */
+    static JSONObject buildFastTestRequest() throws Exception {
+        return new JSONObject()
+            .put("contents", new JSONArray().put(new JSONObject()
+                .put("role", "user")
+                .put("parts", new JSONArray().put(new JSONObject()
+                    .put("text", "Reply with OK only.")))))
+            .put("generationConfig", new JSONObject()
+                .put("maxOutputTokens", 64)
+                .put("temperature", 0)
+                .put("candidateCount", 1));
+    }
+
+    /**
+     * Accepts visible text, or a 2xx candidate with STOP/MAX_TOKENS finish
+     * reason (some thinking models spend the tiny probe budget on thoughts).
+     * Safety blocks and empty candidate lists still fail.
+     */
+    static String extractTestAnswer(String response) throws Exception {
+        JSONObject root = new JSONObject(response == null ? "{}" : response);
+        JSONArray candidates = root.optJSONArray("candidates");
+        if (candidates == null || candidates.length() == 0) {
+            JSONObject feedback = root.optJSONObject("promptFeedback");
+            String block = feedback == null ? ""
+                : feedback.optString("blockReason", "");
+            throw new Exception(block.isEmpty()
+                ? "Gemini ने कोई जवाब नहीं दिया।"
+                : "Gemini ने request रोक दी: " + block);
         }
+        JSONObject candidate = candidates.optJSONObject(0);
+        if (candidate == null) {
+            throw new Exception("Gemini ने खाली candidate लौटाया।");
+        }
+        JSONObject content = candidate.optJSONObject("content");
+        JSONArray parts = content == null ? null : content.optJSONArray("parts");
+        StringBuilder text = new StringBuilder();
+        if (parts != null) {
+            for (int i = 0; i < parts.length(); i++) {
+                JSONObject part = parts.optJSONObject(i);
+                if (part == null || part.optBoolean("thought", false)) continue;
+                String chunk = part.optString("text", "");
+                if (chunk.isEmpty()) continue;
+                if (text.length() > 0) text.append('\n');
+                text.append(chunk);
+            }
+        }
+        String answer = text.toString().trim();
+        if (!answer.isEmpty()) return answer;
+        String finish = candidate.optString("finishReason", "");
+        if ("STOP".equals(finish) || "MAX_TOKENS".equals(finish)) return "OK";
+        throw new Exception(finish.isEmpty()
+            ? "Gemini का जवाब खाली है।"
+            : "Gemini का जवाब नहीं मिला (" + finish + ")।");
     }
 
     public String generate(String key, String model, String system,
@@ -448,11 +564,17 @@ public final class DeviGeminiClient {
 
     private HttpURLConnection open(String address, String method, String key)
             throws Exception {
+        return open(address, method, key, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS);
+    }
+
+    private HttpURLConnection open(String address, String method, String key,
+                                   int connectTimeoutMs, int readTimeoutMs)
+            throws Exception {
         HttpURLConnection c =
             (HttpURLConnection) new URL(address).openConnection();
         c.setRequestMethod(method);
-        c.setConnectTimeout(20000);
-        c.setReadTimeout(90000);
+        c.setConnectTimeout(connectTimeoutMs);
+        c.setReadTimeout(readTimeoutMs);
         c.setRequestProperty("x-goog-api-key", key == null ? "" : key);
         return c;
     }
