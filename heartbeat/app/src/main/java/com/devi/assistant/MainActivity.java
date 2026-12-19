@@ -107,6 +107,12 @@ public class MainActivity extends ComponentActivity {
     private volatile java.util.List<GeminiModelCatalog.Model> discoveredTextModels;
     private volatile java.util.List<GeminiVoiceCatalog.Voice> discoveredVoices;
     private volatile boolean geminiTtsVerified = false;
+    private volatile boolean localModelVerified = false;
+    private volatile boolean localModelTestRunning = false;
+    private volatile String localModelTestError = "";
+    private volatile long localModelTestDurationMs = 0L;
+    private volatile java.util.List<String> discoveredLocalModels =
+        java.util.Collections.emptyList();
     private MediaPlayer geminiAnswerPlayer;
     private File geminiAnswerFile;
     private final java.util.ArrayList<File> geminiAnswerFiles =
@@ -159,6 +165,17 @@ public class MainActivity extends ComponentActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // MainActivity must stay exported for the launcher, but arbitrary
+        // explicit intents from other apps must not open the assistant.
+        Intent launchIntent = getIntent();
+        boolean fromLauncher = launchIntent != null
+            && Intent.ACTION_MAIN.equals(launchIntent.getAction())
+            && launchIntent.getCategories() != null
+            && launchIntent.getCategories().contains(Intent.CATEGORY_LAUNCHER);
+        if (!fromLauncher) {
+            finish();
+            return;
+        }
         prefs = getSharedPreferences("devi_settings", MODE_PRIVATE);
         themePalette = new DeviThemePalette(prefs.getString("devi_theme", DeviThemePalette.MAYA));
         bg = themePalette.background(); panel = themePalette.panel();
@@ -391,16 +408,15 @@ public class MainActivity extends ComponentActivity {
                         return;
                     } catch (Exception localError) {
                         boolean cloudAllowed =
-                            prefs.getBoolean("cloud_use_consent", false)
-                            && prefs.getBoolean("paid_api_consent", false);
-                        if (!cloudAllowed || savedGeminiKey().isEmpty()) {
+                            cloudApiActive() && !savedGeminiKey().isEmpty();
+                        if (!cloudAllowed) {
                             heartbeatEvaluate("window.deviChatError && window.deviChatError("
                                 + JSONObject.quote("स्थानीय model उपलब्ध नहीं है ("
                                     + geminiErrorMessage(localError) + ")।") + ")");
                             return;
                         }
-                        // Explicit cloud consent + saved key exist: fall back
-                        // to the cloud orchestrator, matching voice routing.
+                        // Explicit cloud consent + master ON + saved key exist:
+                        // fall back to the cloud orchestrator, matching voice.
                     }
                 }
 
@@ -459,6 +475,9 @@ public class MainActivity extends ComponentActivity {
                                              String key, String model,
                                              DeviToolOrchestrator.CancellationSignal cancel)
             throws Exception {
+        if (!cloudApiActive()) {
+            throw new Exception("Cloud/API OFF या consent नहीं है; कोई Gemini request नहीं भेजी गई।");
+        }
         String location = locationContextForQuestion(question);
         String systemPrompt = loadDeviMasterPrompt();
         if (!location.isEmpty()) {
@@ -499,6 +518,9 @@ public class MainActivity extends ComponentActivity {
         DeviToolOrchestrator.Brain brain = (system, contents) -> {
             if (cancel.isCancelled()) {
                 throw new Exception("अनुरोध रद्द किया गया।");
+            }
+            if (!cloudApiActive()) {
+                throw new Exception("Cloud/API स्विच OFF हो गया; request रोक दी गई।");
             }
             return providerManager.generateConversation(
                 key, model, system, contents);
@@ -627,12 +649,43 @@ public class MainActivity extends ComponentActivity {
         sendGeminiState("Gemini test चल रहा है · " + geminiTestPhase + "…");
     }
 
+    /** Master cloud/API switch; OFF means zero Gemini requests from the app. */
+    private boolean cloudApiEnabled() {
+        return prefs.getBoolean("cloud_api_enabled", true);
+    }
+
+    private boolean cloudApiActive() {
+        return cloudApiEnabled()
+            && prefs.getBoolean("cloud_use_consent", false)
+            && prefs.getBoolean("paid_api_consent", false);
+    }
+
+    private boolean localModelEnabled() {
+        return prefs.getBoolean("local_model_enabled", false)
+            && localModelClient != null;
+    }
+
+    private boolean localModelUsableForVoice() {
+        return localModelEnabled()
+            && (localModelVerified || localModelTestRunning
+                || !localModelTestError.isEmpty());
+    }
+
+    private boolean allowGeminiNetwork() {
+        if (cloudApiEnabled()) return true;
+        sendGeminiMessage(
+            "Cloud/API master switch OFF है; कोई Gemini request नहीं भेजी गई। "
+                + "Settings में इसे ON करें (या free Local AI चुनें)।", true);
+        return false;
+    }
+
     /**
      * Runs the fast connection test off the chat executor so it never waits
      * behind a long chat/voice request. Progress states are pushed to the
      * WebView immediately, and only the newest test may update the status.
      */
     private void startGeminiTest() {
+        if (!allowGeminiNetwork()) return;
         final String key = savedGeminiKey();
         if (key.isEmpty()) {
             sendGeminiMessage("पहले Gemini API key सेव करें।", true);
@@ -743,6 +796,11 @@ public class MainActivity extends ComponentActivity {
                     prefs.edit().remove("gemini_key").apply();
                     invalidateGeminiTestState();
                     geminiConnectionVerified = false;
+                    DeviGeminiClient.clearCachedTtsModel();
+                    if (!cloudApiEnabled()) {
+                        sendGeminiState("API key सुरक्षित रूप से सेव हो गई · Cloud/API OFF है, कोई test नहीं भेजा गया।");
+                        return;
+                    }
                     sendGeminiState("API key सुरक्षित रूप से सेव हो गई · Gemini test शुरू…");
                     startGeminiTest();
                 } else {
@@ -780,6 +838,7 @@ public class MainActivity extends ComponentActivity {
                 sendGeminiMessage("पहले Gemini API key सेव करें।", true);
                 return;
             }
+            if (!allowGeminiNetwork()) return;
             sendGeminiState("Models load हो रहे हैं…");
             apiCheckExecutor.execute(() -> {
                 try {
@@ -837,6 +896,7 @@ public class MainActivity extends ComponentActivity {
                 sendGeminiMessage("पहले Gemini API key सेव करें।", true);
                 return;
             }
+            if (!allowGeminiNetwork()) return;
             sendGeminiState("Natural Voice list load हो रही है…");
             apiCheckExecutor.execute(() -> {
                 try {
@@ -878,6 +938,19 @@ public class MainActivity extends ComponentActivity {
             prefs.edit().putString("gemini_tts_voice", id).apply();
             geminiTtsVerified = false;
             sendGeminiState("Voice सेव हुई: " + id + " · अब Preview करें।");
+            // Warm the TTS model id now so the next answer skips the extra
+            // /models catalog download before its first audio chunk.
+            final String key = savedGeminiKey();
+            if (!key.isEmpty() && cloudApiActive()) {
+                connectionTestExecutor.execute(() -> {
+                    try {
+                        String model = providerManager.primeTtsModel(key);
+                        if (!model.isEmpty()) {
+                            sendGeminiState("Voice TTS model ready: " + model);
+                        }
+                    } catch (Exception ignored) { }
+                });
+            }
         }
 
         @android.webkit.JavascriptInterface
@@ -937,6 +1010,11 @@ public class MainActivity extends ComponentActivity {
                 sendGeminiMessage("अज्ञात consent विकल्प।", true);
                 return;
             }
+            if (enabled && !cloudApiEnabled()) {
+                sendGeminiMessage(
+                    "Cloud/API master switch OFF है; पहले उसे ON करें।", true);
+                return;
+            }
             final boolean isCloud = which.equals("cloud");
             apiCheckExecutor.execute(() -> {
                 String prefKey = isCloud ? "cloud_use_consent" : "paid_api_consent";
@@ -973,6 +1051,202 @@ public class MainActivity extends ComponentActivity {
                     sendGeminiState("Consent नहीं दी गई; toggle OFF रहेगा।");
                 }
             });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setCloudApiEnabled(boolean enabled) {
+            if (!enabled) {
+                prefs.edit()
+                    .putBoolean("cloud_api_enabled", false)
+                    .putBoolean("cloud_use_consent", false)
+                    .putBoolean("paid_api_consent", false)
+                    .apply();
+                DeviToolOrchestrator.CancellationSignal cancel =
+                    activeRequestCancel.getAndSet(null);
+                if (cancel != null) cancel.cancel();
+                DeviGeminiClient.clearCachedTtsModel();
+                runOnUiThread(() -> {
+                    stopGeminiAnswerPlayback();
+                    try {
+                        if (tts != null) tts.stop();
+                    } catch (Exception ignored) { }
+                });
+                sendGeminiState(
+                    "Cloud/API OFF · अब कोई Gemini request नहीं जाएगी।");
+                return;
+            }
+            connectionTestExecutor.execute(() -> {
+                if (cloudApiEnabled()) {
+                    sendGeminiState("Cloud/API पहले से ON है।");
+                    return;
+                }
+                boolean allowed = requestUserConsent(
+                    "Cloud / Gemini API ON करें?",
+                    "ON करने पर जरूरत पड़ने पर आपके संदेश, image और tool "
+                        + "results saved Gemini API key से Google Gemini API पर "
+                        + "भेजे जा सकेंगे। Paid API consent भी ON होगी; आपके "
+                        + "Gemini plan/quota के अनुसार charges लग सकते हैं।\n\n"
+                        + "जब API की जरूरत न हो इसे OFF कर दें — OFF करते ही कोई "
+                        + "Gemini request नहीं जाएगी। Weather (Open-Meteo) और "
+                        + "Local AI इस switch से अलग हैं।",
+                    null,
+                    "Allow"
+                );
+                if (allowed) {
+                    prefs.edit()
+                        .putBoolean("cloud_api_enabled", true)
+                        .putBoolean("cloud_use_consent", true)
+                        .putBoolean("paid_api_consent", true)
+                        .apply();
+                    sendGeminiState("Cloud/API ON · consent सेव हो गई।");
+                } else {
+                    sendGeminiState("Cloud/API OFF ही रहेगा।");
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setLocalModelEnabled(boolean enabled) {
+            prefs.edit()
+                .putBoolean("local_model_enabled", enabled)
+                .apply();
+            localModelVerified = false;
+            localModelTestError = "";
+            localModelTestDurationMs = 0L;
+            sendGeminiState(enabled
+                ? "Local AI ON · free loopback endpoint test करें (कोई API key नहीं)।"
+                : "Local AI OFF · cloud बंद रहने पर chat जवाब नहीं बनेगा।");
+        }
+
+        @android.webkit.JavascriptInterface
+        public void saveLocalModelEndpoint(String endpoint) {
+            try {
+                String normalized =
+                    DeviLocalModelClient.normalizeEndpoint(endpoint);
+                prefs.edit()
+                    .putString("local_model_endpoint", normalized)
+                    .apply();
+                localModelVerified = false;
+                localModelTestError = "";
+                localModelTestDurationMs = 0L;
+                discoveredLocalModels = java.util.Collections.emptyList();
+                sendGeminiState("Local endpoint सेव: " + normalized);
+            } catch (Exception error) {
+                sendGeminiMessage("Local endpoint अस्वीकार: "
+                    + geminiErrorMessage(error), true);
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public void saveLocalModelName(String name) {
+            String clean = name == null ? "" : name.trim();
+            if (clean.length() > 120) {
+                sendGeminiMessage("Local model नाम बहुत लंबा है।", true);
+                return;
+            }
+            prefs.edit().putString("local_model_name", clean).apply();
+            localModelVerified = false;
+            localModelTestError = "";
+            localModelTestDurationMs = 0L;
+            sendGeminiState(clean.isEmpty()
+                ? "Local model नाम खाली · server default model use होगा।"
+                : "Local model नाम सेव: " + clean);
+        }
+
+        @android.webkit.JavascriptInterface
+        public void saveLocalMindToken(String token) {
+            String clean = token == null ? "" : token.trim();
+            if (clean.length() > 512) {
+                sendGeminiMessage("Local token बहुत लंबा है।", true);
+                return;
+            }
+            boolean ok;
+            if (clean.isEmpty()) {
+                secretStore.remove("local_mind_token");
+                ok = true;
+            } else {
+                ok = secretStore.put("local_mind_token", clean);
+            }
+            if (ok) {
+                sendGeminiState(clean.isEmpty()
+                    ? "Local bearer token हटा दिया गया।"
+                    : "Local bearer token encrypted storage में सेव है।");
+            } else {
+                sendGeminiMessage("Local token सुरक्षित storage में सेव नहीं हो सका।", true);
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        public void refreshLocalModels() {
+            sendGeminiState("Local models list load हो रही है…");
+            apiCheckExecutor.execute(() -> {
+                try {
+                    java.util.List<String> models = localModelClient.listModels();
+                    discoveredLocalModels = models;
+                    sendGeminiState(models.isEmpty()
+                        ? "Local server ने कोई model नहीं बताया; model नाम जानते हों तो सेव करें।"
+                        : models.size() + " local models मिले (free, no API key)।");
+                } catch (Exception error) {
+                    discoveredLocalModels = java.util.Collections.emptyList();
+                    sendGeminiMessage("Local models list असफल: "
+                        + geminiErrorMessage(error), true);
+                    sendGeminiState(null);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public void testLocalModel() {
+            if (!localModelEnabled()) {
+                sendGeminiMessage("पहले Local AI ON करें।", true);
+                return;
+            }
+            if (localModelTestRunning) {
+                sendGeminiState("Local AI test पहले से चल रहा है…");
+                return;
+            }
+            localModelTestRunning = true;
+            localModelVerified = false;
+            localModelTestError = "";
+            localModelTestDurationMs = 0L;
+            sendGeminiState("Local AI test चल रहा है · " + localModelClient.endpoint() + "…");
+            connectionTestExecutor.execute(() -> {
+                long startedAt = android.os.SystemClock.elapsedRealtime();
+                try {
+                    String answer = localModelClient.testGenerate(
+                        "You are a brief offline test assistant.",
+                        "Reply with OK only.");
+                    if (answer == null || answer.trim().isEmpty()) {
+                        throw new Exception("Local model ने खाली जवाब दिया");
+                    }
+                    localModelTestDurationMs =
+                        android.os.SystemClock.elapsedRealtime() - startedAt;
+                    localModelVerified = true;
+                    localModelTestError = "";
+                    localModelTestRunning = false;
+                    String sec = String.format(java.util.Locale.US, "%.1fs",
+                        localModelTestDurationMs / 1000.0);
+                    sendGeminiState("Local AI सफल · OK · " + sec
+                        + " · कोई cloud API नहीं");
+                    try {
+                        discoveredLocalModels = localModelClient.listModels();
+                    } catch (Exception ignored) { }
+                } catch (Exception error) {
+                    localModelTestDurationMs =
+                        android.os.SystemClock.elapsedRealtime() - startedAt;
+                    localModelVerified = false;
+                    localModelTestError = geminiErrorMessage(error);
+                    localModelTestRunning = false;
+                    sendGeminiMessage("Local AI test असफल: "
+                        + localModelTestError, true);
+                    sendGeminiState(null);
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
+        public String deviceInfoJson() {
+            return buildDeviceInfoJson();
         }
 
         @android.webkit.JavascriptInterface
@@ -1099,6 +1373,16 @@ public class MainActivity extends ComponentActivity {
                     } else {
                         openNotificationSettings();
                     }
+                } else if (which.equals("phone_state")) {
+                    requestPermissions(new String[]{
+                        Manifest.permission.READ_PHONE_STATE
+                    }, REQ_APP_PERMISSION);
+                } else if (which.equals("battery")) {
+                    requestBatteryExemptionInternal();
+                } else if (which.equals("accessibility")) {
+                    openAppSettingsInternal("accessibility");
+                } else if (which.equals("notification_listener")) {
+                    openAppSettingsInternal("notification_listener");
                 } else {
                     sendGeminiMessage("अज्ञात permission।", true);
                 }
@@ -1195,6 +1479,16 @@ public class MainActivity extends ComponentActivity {
             return;
         }
         try {
+            if (target.equals("notification_listener")) {
+                startActivity(new Intent(
+                    "android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS"));
+                return;
+            }
+            if (target.equals("accessibility")) {
+                startActivity(new Intent(
+                    android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                return;
+            }
             Intent intent = new Intent(
                 android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
             intent.setData(Uri.parse("package:" + getPackageName()));
@@ -1202,6 +1496,314 @@ public class MainActivity extends ComponentActivity {
         } catch (Exception error) {
             Toast.makeText(this, "App settings नहीं खुलीं।",
                 Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private boolean accessibilityServiceEnabled() {
+        try {
+            String enabled = android.provider.Settings.Secure.getString(
+                getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (enabled == null || enabled.isEmpty()) return false;
+            android.content.ComponentName component =
+                new android.content.ComponentName(
+                    this, DeviAccessibilityService.class);
+            String lower = enabled.toLowerCase(Locale.ROOT);
+            return lower.contains(component.flattenToString().toLowerCase(Locale.ROOT))
+                || lower.contains(component.flattenToShortString().toLowerCase(Locale.ROOT));
+        } catch (Exception error) {
+            return false;
+        }
+    }
+
+    private static String formattedTime(long millis) {
+        if (millis <= 0) return "unknown";
+        try {
+            return new java.text.SimpleDateFormat(
+                "yyyy-MM-dd HH:mm", Locale.US).format(new java.util.Date(millis));
+        } catch (Exception error) {
+            return "unknown";
+        }
+    }
+
+    /**
+     * Real Android device/app/security information for the Device Info page.
+     * Every value is read live from Android APIs; nothing is fabricated.
+     */
+    private String buildDeviceInfoJson() {
+        try {
+            JSONObject root = new JSONObject();
+
+            JSONArray abis = new JSONArray();
+            String[] supportedAbis = android.os.Build.SUPPORTED_ABIS;
+            if (supportedAbis != null) {
+                for (String abi : supportedAbis) abis.put(abi == null ? "" : abi);
+            }
+
+            JSONObject device = new JSONObject()
+                .put("manufacturer", String.valueOf(android.os.Build.MANUFACTURER))
+                .put("brand", String.valueOf(android.os.Build.BRAND))
+                .put("model", String.valueOf(android.os.Build.MODEL))
+                .put("device", String.valueOf(android.os.Build.DEVICE))
+                .put("product", String.valueOf(android.os.Build.PRODUCT))
+                .put("board", String.valueOf(android.os.Build.BOARD))
+                .put("hardware", String.valueOf(android.os.Build.HARDWARE))
+                .put("displayId", String.valueOf(android.os.Build.DISPLAY))
+                .put("buildId", String.valueOf(android.os.Build.ID))
+                .put("buildType", String.valueOf(android.os.Build.TYPE))
+                .put("buildTags", String.valueOf(android.os.Build.TAGS))
+                .put("fingerprint", String.valueOf(android.os.Build.FINGERPRINT))
+                .put("osRelease", String.valueOf(android.os.Build.VERSION.RELEASE))
+                .put("sdkInt", android.os.Build.VERSION.SDK_INT)
+                .put("securityPatch", String.valueOf(android.os.Build.VERSION.SECURITY_PATCH))
+                .put("abis", abis);
+
+            android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+            double diagonal = Math.sqrt(
+                (double) dm.widthPixels * dm.widthPixels
+                    + (double) dm.heightPixels * dm.heightPixels)
+                / Math.max(1, dm.densityDpi);
+            JSONObject display = new JSONObject()
+                .put("widthPx", dm.widthPixels)
+                .put("heightPx", dm.heightPixels)
+                .put("densityDpi", dm.densityDpi)
+                .put("density", dm.density)
+                .put("scaledDensity", dm.scaledDensity)
+                .put("diagonalInches", Math.round(diagonal * 10.0) / 10.0)
+                .put("orientation", getResources().getConfiguration().orientation == 2
+                    ? "landscape" : "portrait");
+
+            JSONObject hardware = new JSONObject()
+                .put("cpuCores", Runtime.getRuntime().availableProcessors())
+                .put("arch", String.valueOf(System.getProperty("os.arch", "unknown")))
+                .put("abis", abis)
+                .put("sensorCount", sensorCount())
+                .put("cameraCount", cameraCount());
+
+            JSONObject memory = new JSONObject();
+            android.app.ActivityManager am =
+                (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                android.app.ActivityManager.MemoryInfo info =
+                    new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(info);
+                memory.put("totalBytes", info.totalMem)
+                    .put("availableBytes", info.availMem)
+                    .put("usedBytes", Math.max(0L, info.totalMem - info.availMem))
+                    .put("thresholdBytes", info.threshold)
+                    .put("lowMemory", info.lowMemory)
+                    .put("appMaxHeapBytes", Runtime.getRuntime().maxMemory())
+                    .put("appUsedHeapBytes", Runtime.getRuntime().totalMemory()
+                        - Runtime.getRuntime().freeMemory());
+            }
+
+            JSONObject storage = new JSONObject();
+            try {
+                android.os.StatFs data = new android.os.StatFs(getFilesDir().getPath());
+                storage.put("internalTotalBytes", data.getTotalBytes())
+                    .put("internalAvailableBytes", data.getAvailableBytes())
+                    .put("internalUsedBytes",
+                        Math.max(0L, data.getTotalBytes() - data.getAvailableBytes()));
+            } catch (Exception ignored) { }
+            try {
+                File external = getExternalFilesDir(null);
+                if (external != null) {
+                    android.os.StatFs ext = new android.os.StatFs(external.getPath());
+                    storage.put("externalTotalBytes", ext.getTotalBytes())
+                        .put("externalAvailableBytes", ext.getAvailableBytes());
+                }
+            } catch (Exception ignored) { }
+
+            JSONObject battery = new JSONObject();
+            try {
+                android.os.BatteryManager bm =
+                    (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
+                if (bm != null) {
+                    battery.put("percent", bm.getIntProperty(
+                        android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY));
+                    if (android.os.Build.VERSION.SDK_INT >= 26) {
+                        battery.put("statusCode", bm.getIntProperty(
+                            android.os.BatteryManager.BATTERY_PROPERTY_STATUS));
+                    }
+                }
+                Intent sticky = null;
+                try {
+                    sticky = registerReceiver(null,
+                        new android.content.IntentFilter(
+                            Intent.ACTION_BATTERY_CHANGED));
+                } catch (Exception ignored) { }
+                if (sticky != null) {
+                    int level = sticky.getIntExtra(
+                        android.os.BatteryManager.EXTRA_LEVEL, -1);
+                    int scale = sticky.getIntExtra(
+                        android.os.BatteryManager.EXTRA_SCALE, -1);
+                    if (level >= 0 && scale > 0) {
+                        battery.put("percent", Math.round(level * 100f / scale));
+                    }
+                    battery.put("statusCode", sticky.getIntExtra(
+                            android.os.BatteryManager.EXTRA_STATUS, -1))
+                        .put("pluggedCode", sticky.getIntExtra(
+                            android.os.BatteryManager.EXTRA_PLUGGED, -1))
+                        .put("healthCode", sticky.getIntExtra(
+                            android.os.BatteryManager.EXTRA_HEALTH, -1))
+                        .put("temperatureC", sticky.getIntExtra(
+                            android.os.BatteryManager.EXTRA_TEMPERATURE, 0) / 10.0)
+                        .put("voltageMv", sticky.getIntExtra(
+                            android.os.BatteryManager.EXTRA_VOLTAGE, 0))
+                        .put("technology", String.valueOf(sticky.getStringExtra(
+                            android.os.BatteryManager.EXTRA_TECHNOLOGY)));
+                }
+            } catch (Exception ignored) { }
+
+            JSONObject network = new JSONObject();
+            try {
+                android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(
+                        CONNECTIVITY_SERVICE);
+                android.net.Network active = cm == null ? null : cm.getActiveNetwork();
+                android.net.NetworkCapabilities caps = active == null || cm == null
+                    ? null : cm.getNetworkCapabilities(active);
+                String transport = "none";
+                if (caps != null) {
+                    if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                        transport = "WiFi";
+                    } else if (caps.hasTransport(
+                            android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                        transport = "Cellular";
+                    } else if (caps.hasTransport(
+                            android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                        transport = "Ethernet";
+                    } else if (caps.hasTransport(
+                            android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                        transport = "VPN";
+                    } else if (caps.hasTransport(
+                            android.net.NetworkCapabilities.TRANSPORT_BLUETOOTH)) {
+                        transport = "Bluetooth";
+                    } else {
+                        transport = "Other";
+                    }
+                }
+                network.put("type", transport)
+                    .put("connected", caps != null)
+                    .put("internet", caps != null && caps.hasCapability(
+                        android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                    .put("validated", caps != null && caps.hasCapability(
+                        android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                    .put("metered", cm != null && cm.isActiveNetworkMetered())
+                    .put("downstreamKbps", caps == null ? 0
+                        : caps.getLinkDownstreamBandwidthKbps())
+                    .put("upstreamKbps", caps == null ? 0
+                        : caps.getLinkUpstreamBandwidthKbps());
+                JSONArray addresses = new JSONArray();
+                if (cm != null && active != null) {
+                    try {
+                        android.net.LinkProperties lp = cm.getLinkProperties(active);
+                        if (lp != null) {
+                            for (android.net.LinkAddress address : lp.getLinkAddresses()) {
+                                if (address != null && address.getAddress() != null) {
+                                    addresses.put(address.getAddress().getHostAddress());
+                                }
+                            }
+                        }
+                    } catch (Exception ignored) { }
+                }
+                network.put("addresses", addresses);
+            } catch (Exception ignored) { }
+
+            JSONObject app = new JSONObject();
+            try {
+                android.content.pm.PackageManager pm = getPackageManager();
+                android.content.pm.PackageInfo info =
+                    pm.getPackageInfo(getPackageName(), 0);
+                long versionCode = android.os.Build.VERSION.SDK_INT >= 28
+                    ? info.getLongVersionCode() : info.versionCode;
+                app.put("packageName", getPackageName())
+                    .put("label", String.valueOf(info.applicationInfo.loadLabel(pm)))
+                    .put("versionName", String.valueOf(info.versionName))
+                    .put("versionCode", versionCode)
+                    .put("targetSdk", info.applicationInfo.targetSdkVersion)
+                    .put("firstInstall", formattedTime(info.firstInstallTime))
+                    .put("lastUpdate", formattedTime(info.lastUpdateTime));
+            } catch (Exception ignored) { }
+
+            JSONObject permissions = new JSONObject()
+                .put("microphone", micPermissionGranted() ? "granted" : "denied")
+                .put("camera", cameraPermissionGranted() ? "granted" : "denied")
+                .put("location", hasLocationPermission() ? "granted" : "denied")
+                .put("notifications", notificationsPermissionGranted()
+                    ? "granted" : "denied")
+                .put("phoneState",
+                    ContextCompat.checkSelfPermission(this,
+                        Manifest.permission.READ_PHONE_STATE)
+                        == PackageManager.PERMISSION_GRANTED
+                        ? "granted" : "denied")
+                .put("internet", "granted (install-time)")
+                .put("batteryOptimizationExempt", batteryUnrestricted())
+                .put("notificationListener", notificationListenerAccessGranted())
+                .put("accessibilityService", accessibilityServiceEnabled());
+
+            boolean deviceSecure = false;
+            try {
+                android.app.KeyguardManager keyguard =
+                    (android.app.KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+                deviceSecure = keyguard != null && keyguard.isDeviceSecure();
+            } catch (Exception ignored) { }
+
+            JSONObject security = new JSONObject()
+                .put("screenLockSecure", deviceSecure)
+                .put("appCleartextTraffic", "blocked (loopback-only exception)")
+                .put("apiKeyStorage", "Android Keystore AES-GCM encrypted")
+                .put("cloudApiEnabled", cloudApiEnabled())
+                .put("cloudApiActive", cloudApiActive())
+                .put("cloudUseConsent", prefs.getBoolean("cloud_use_consent", false))
+                .put("paidApiConsent", prefs.getBoolean("paid_api_consent", false))
+                .put("localModelEnabled", localModelEnabled())
+                .put("backgroundUpload", "none");
+
+            root.put("type", "device")
+                .put("device", device)
+                .put("display", display)
+                .put("hardware", hardware)
+                .put("memory", memory)
+                .put("storage", storage)
+                .put("battery", battery)
+                .put("network", network)
+                .put("app", app)
+                .put("permissions", permissions)
+                .put("security", security)
+                .put("locale", Locale.getDefault().toLanguageTag())
+                .put("timezone", java.util.TimeZone.getDefault().getID())
+                .put("uptimeSeconds", android.os.SystemClock.elapsedRealtime() / 1000L)
+                .put("generatedAt", System.currentTimeMillis());
+            return root.toString();
+        } catch (Exception error) {
+            try {
+                return new JSONObject().put("type", "device")
+                    .put("error", geminiErrorMessage(error)).toString();
+            } catch (Exception ignored) {
+                return "{\"type\":\"device\",\"error\":\"device info failed\"}";
+            }
+        }
+    }
+
+    private int sensorCount() {
+        try {
+            android.hardware.SensorManager manager =
+                (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+            return manager == null ? -1
+                : manager.getSensorList(android.hardware.Sensor.TYPE_ALL).size();
+        } catch (Exception error) {
+            return -1;
+        }
+    }
+
+    private int cameraCount() {
+        try {
+            android.hardware.camera2.CameraManager manager =
+                (android.hardware.camera2.CameraManager) getSystemService(CAMERA_SERVICE);
+            return manager == null ? -1 : manager.getCameraIdList().length;
+        } catch (Exception error) {
+            return -1;
         }
     }
 
@@ -1269,7 +1871,10 @@ public class MainActivity extends ComponentActivity {
                 .put("toolsTotal", tools.size())
                 .put("toolsAvailable", available)
                 .put("internet", env.internetAvailable)
-                .put("appVersion", "3.6.1-gemini")
+                .put("appVersion", "3.6.2-gemini (43)")
+                .put("cloudApiEnabled", cloudApiEnabled())
+                .put("localModelEnabled", localModelEnabled())
+                .put("localAiStatus", localAiStatusText())
                 .put("permissions", new JSONObject()
                     .put("microphone", env.microphoneGranted
                         ? "granted" : "denied")
@@ -1380,9 +1985,12 @@ public class MainActivity extends ComponentActivity {
                     String text = values.optString("text", "").trim();
                     if (text.isEmpty()) return "असफल: speak के लिए text खाली है";
                     final String speech = text;
+                    final boolean cloudVoice = cloudApiActive() && geminiVoiceReady();
                     runOnUiThread(() -> speakAnswer(
                         speech, heartbeatChatRequestIds.incrementAndGet()));
-                    return "सफल: Gemini Natural Voice playback शुरू किया गया";
+                    return cloudVoice
+                        ? "सफल: Gemini Natural Voice playback शुरू किया गया"
+                        : "सफल: Android Device TTS playback शुरू किया गया (कोई cloud/API नहीं)";
                 }
                 case "voice.gemini_tts:preview": {
                     String voice = values.optString("voice",
@@ -1811,7 +2419,9 @@ public class MainActivity extends ComponentActivity {
         try {
             return new JSONObject()
                 .put("cloud", prefs.getBoolean("cloud_use_consent", false))
-                .put("paid", prefs.getBoolean("paid_api_consent", false));
+                .put("paid", prefs.getBoolean("paid_api_consent", false))
+                .put("cloudApiEnabled", cloudApiEnabled())
+                .put("cloudActive", cloudApiActive());
         } catch (Exception error) {
             return new JSONObject();
         }
@@ -1890,6 +2500,8 @@ public class MainActivity extends ComponentActivity {
         data.put("type", "state");
         data.put("keySaved", !savedGeminiKey().isEmpty());
         data.put("consent", buildConsentJson());
+        data.put("cloudApiEnabled", cloudApiEnabled());
+        data.put("cloudActive", cloudApiActive());
         data.put("model", savedGeminiModel());
         data.put("chatStatus", geminiApiStatusText());
         data.put("voiceStatus", liveVoiceStatusText());
@@ -1897,6 +2509,33 @@ public class MainActivity extends ComponentActivity {
         data.put("testPhase", geminiTestPhase);
         data.put("testFailed", geminiTestFailed);
         data.put("testDurationMs", geminiTestDurationMs);
+        data.put("appVersion", "3.6.2-gemini (43)");
+
+        // Free / no-API-key local model status (loopback only).
+        data.put("localModelEnabled", localModelEnabled());
+        data.put("localModelEndpoint", localModelClient == null
+            ? "http://127.0.0.1:8080" : localModelClient.endpoint());
+        data.put("localModelName", prefs.getString("local_model_name", ""));
+        data.put("localModelVerified", localModelVerified);
+        data.put("localModelTestRunning", localModelTestRunning);
+        data.put("localModelTestError", localModelTestError);
+        data.put("localModelTestDurationMs", localModelTestDurationMs);
+        data.put("localTtsStatus", ttsReady
+            ? "Available · Android device TTS (offline)"
+            : "Pending · Android TTS initializing");
+        JSONArray localModels = new JSONArray();
+        java.util.List<String> localList = discoveredLocalModels;
+        if (localList != null) {
+            for (String id : localList) localModels.put(id);
+        }
+        data.put("localModels", localModels);
+        try {
+            data.put("localTokenSaved",
+                !secretStore.get("local_mind_token").isEmpty());
+        } catch (Exception ignored) {
+            data.put("localTokenSaved", false);
+        }
+        data.put("localAiStatus", localAiStatusText());
         if (note != null) data.put("note", note);
 
         JSONArray models = new JSONArray();
@@ -2241,6 +2880,9 @@ public class MainActivity extends ComponentActivity {
     }
 
     private String geminiApiStatusText() {
+        if (!cloudApiEnabled()) {
+            return "OFF · Cloud/API master switch बंद है";
+        }
         if (geminiTestRunning.get()) {
             String phase = geminiTestPhase == null || geminiTestPhase.trim().isEmpty()
                 ? "जाँच" : geminiTestPhase;
@@ -2269,6 +2911,10 @@ public class MainActivity extends ComponentActivity {
             return "Not working · Speech Recognition unavailable";
         }
         if (!micPermissionGranted()) return "Pending · Microphone permission";
+        if (!cloudApiEnabled()) {
+            if (localModelEnabled()) return "Connected · Android STT + Local AI + Device TTS";
+            return "Pending · Cloud/API OFF (Local AI या Cloud ON करें)";
+        }
         if (!prefs.getBoolean("cloud_use_consent", false)) {
             return "Pending · Cloud consent";
         }
@@ -2308,6 +2954,11 @@ public class MainActivity extends ComponentActivity {
 
     private String geminiTtsStatusText() {
         String voice = prefs.getString("gemini_tts_voice", "");
+        if (!cloudApiEnabled()) {
+            return localModelEnabled()
+                ? "OFF · Cloud/API बंद · Local AI + Device TTS"
+                : "OFF · Cloud/API बंद · Android TTS उपलब्ध";
+        }
         if (!geminiKeyReady()) return "Pending · Gemini API key";
         if (voice == null || voice.trim().isEmpty()) {
             return "Pending · Natural voice चुनें";
@@ -2337,10 +2988,22 @@ public class MainActivity extends ComponentActivity {
     }
 
     private String localAiStatusText() {
-        if (localModelCheckBox == null || !localModelCheckBox.isChecked()) {
-            return "Not connected · Local AI बंद है";
+        if (!localModelEnabled()) {
+            return "Not connected · Local AI बंद है (free, no API key)";
         }
-        return "Pending · Endpoint सेट है, Test बाकी";
+        if (localModelTestRunning) {
+            return "Testing · Local endpoint " + localModelClient.endpoint();
+        }
+        if (localModelVerified) {
+            String sec = String.format(Locale.US, "%.1fs",
+                localModelTestDurationMs / 1000.0);
+            return "Connected · Local AI " + localModelClient.endpoint()
+                + " · reply OK " + sec + " · Device TTS";
+        }
+        if (!localModelTestError.isEmpty()) {
+            return "Unavailable · Local endpoint fail: " + localModelTestError;
+        }
+        return "Pending · Local endpoint सेट है, Test बाकी";
     }
 
 
@@ -2678,13 +3341,12 @@ public class MainActivity extends ComponentActivity {
                         }
                     } catch (Exception localError) {
                         boolean cloudAllowed =
-                            prefs.getBoolean("cloud_use_consent", false)
-                            && prefs.getBoolean("paid_api_consent", false);
-                        if (!cloudAllowed || key.isEmpty()) {
+                            cloudApiActive() && !key.isEmpty();
+                        if (!cloudAllowed) {
                             throw localError;
                         }
-                        // Explicit cloud consent + key exist: fall back to the
-                        // tool-aware cloud orchestrator.
+                        // Explicit cloud consent + master ON + key exist:
+                        // fall back to the tool-aware cloud orchestrator.
                         answer = null;
                     }
                 }
@@ -2781,6 +3443,9 @@ public class MainActivity extends ComponentActivity {
         if (cancel != null && cancel.isCancelled()) {
             throw new Exception("अनुरोध रद्द किया गया।");
         }
+        if (!cloudApiActive()) {
+            throw new Exception("Cloud/API OFF या consent नहीं है; कोई Gemini request नहीं भेजी गई।");
+        }
         String systemPrompt = baseSystemPrompt + "\n\n"
             + DeviToolRegistry.aiContext(
                 DeviToolRegistry.build(toolEnvironment()));
@@ -2804,6 +3469,9 @@ public class MainActivity extends ComponentActivity {
         DeviToolOrchestrator.Brain brain = (system, contents) -> {
             if (cancel != null && cancel.isCancelled()) {
                 throw new Exception("अनुरोध रद्द किया गया।");
+            }
+            if (!cloudApiActive()) {
+                throw new Exception("Cloud/API स्विच OFF हो गया; request रोक दी गई।");
             }
             return providerManager.generateConversation(key, model, system, contents);
         };
@@ -3194,6 +3862,13 @@ public class MainActivity extends ComponentActivity {
     }
 
     private void previewGeminiVoiceOnDevice(String voiceId) {
+        if (!allowGeminiNetwork()) return;
+        if (!cloudApiActive()) {
+            sendGeminiMessage(
+                "Cloud/Paid API consent OFF है; पहले Cloud/API consent ON करें।",
+                true);
+            return;
+        }
         final String key = savedGeminiKey();
         if (key.isEmpty()) {
             sendGeminiMessage("पहले Gemini API key सेव करें।", true);
@@ -3304,14 +3979,27 @@ public class MainActivity extends ComponentActivity {
         lastGeminiSpeechText = clean;
         lastGeminiSpeechSession = sessionId;
 
-        if (!geminiVoiceReady()) {
-            handleGeminiVoiceFailure(clean, sessionId,
-                "Gemini Natural Voice configured नहीं है। Settings में voice चुनें।");
+        // No cloud use = no cloud TTS call. In Local-AI / Cloud-API-OFF mode
+        // (or when Gemini voice is not configured) speak with the on-device
+        // Android TTS engine instead of spending API calls or waiting on cloud.
+        if (!cloudApiActive() || !geminiVoiceReady()) {
+            if (ttsReady && tts != null) {
+                status.setText("Device TTS (Android, offline) · कोई cloud/API call नहीं");
+                sendVoicePlaybackEvent("playing", "Android device TTS");
+                tts.speak(clean, TextToSpeech.QUEUE_FLUSH, null,
+                    "devi_answer_" + sessionId);
+                return;
+            }
+            handleGeminiVoiceFailure(clean, sessionId, !cloudApiEnabled()
+                ? "Cloud/API OFF है और Android TTS तैयार नहीं है।"
+                : "Gemini Natural Voice configured नहीं है। Settings में voice चुनें।");
             return;
         }
 
+        // Short first chunk starts audio quickly; later chunks are larger so
+        // the rest streams while the first chunk is already playing.
         final java.util.List<String> chunks =
-            GeminiSpeechChunker.split(clean, 900);
+            GeminiSpeechChunker.splitForStreaming(clean, 140, 700);
         if (chunks.isEmpty()) return;
 
         sendVoicePlaybackEvent("generating",
@@ -3320,7 +4008,7 @@ public class MainActivity extends ComponentActivity {
 
         apiCheckExecutor.execute(() -> {
             for (int i = 0; i < chunks.size(); i++) {
-                if (token != geminiAnswerGeneration) return;
+                if (token != geminiAnswerGeneration || !cloudApiActive()) return;
                 try {
                     JSONObject audio = providerManager.generateTts(
                         savedGeminiKey(), chunks.get(i), selectedGeminiVoice());

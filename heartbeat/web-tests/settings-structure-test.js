@@ -80,7 +80,7 @@ check("settings exposes nested pages", paths.length >= 25,
 
 const root = window.DEVI_SETTINGS_HTML("");
 const sectionTiles = (root.match(/data-settings-go=/g) || []).length;
-check("root page lists 12 settings sections", sectionTiles === 12,
+check("root page lists 13 settings sections", sectionTiles === 13,
   sectionTiles + " tiles");
 
 const REQUIRED = [
@@ -110,9 +110,9 @@ for(const pagePath of paths){
   }
 }
 
-const twelve = ["battery", "advanced", "pc", "home", "ai", "model", "voice",
-  "weather", "notifications", "privacy", "memory", "connectors"];
-twelve.forEach(section=>{
+const sections = ["battery", "advanced", "pc", "home", "ai", "model", "voice",
+  "weather", "notifications", "privacy", "memory", "connectors", "device"];
+sections.forEach(section=>{
   check("section page exists: " + section, paths.indexOf(section) >= 0);
 });
 

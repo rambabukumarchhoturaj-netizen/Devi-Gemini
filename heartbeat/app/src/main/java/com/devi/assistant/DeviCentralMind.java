@@ -15,6 +15,7 @@ public final class DeviCentralMind {
     public static final String BLOCK_SENSITIVE = "SENSITIVE";
     public static final String BLOCK_CLOUD_CONSENT = "CLOUD_CONSENT";
     public static final String BLOCK_PAID_CONSENT = "PAID_CONSENT";
+    public static final String BLOCK_CLOUD_DISABLED = "CLOUD_DISABLED";
 
     public static final class Decision {
         public final Route route; public final String reason;
@@ -41,15 +42,25 @@ public final class DeviCentralMind {
             hasImage,
             prefs.getBoolean("local_model_enabled", false),
             prefs.getBoolean("cloud_use_consent", false),
-            prefs.getBoolean("paid_api_consent", false)
+            prefs.getBoolean("paid_api_consent", false),
+            prefs.getBoolean("cloud_api_enabled", true)
         );
+    }
+
+    public static Decision decideFor(String input, boolean hasImage,
+                                     boolean localModelEnabled,
+                                     boolean cloudConsent,
+                                     boolean paidConsent) {
+        return decideFor(input, hasImage, localModelEnabled,
+            cloudConsent, paidConsent, true);
     }
 
     /** Pure routing decision so every route/consent gate is unit-testable. */
     public static Decision decideFor(String input, boolean hasImage,
                                      boolean localModelEnabled,
                                      boolean cloudConsent,
-                                     boolean paidConsent) {
+                                     boolean paidConsent,
+                                     boolean cloudApiEnabled) {
         String q=input==null?"":input.trim().toLowerCase(Locale.ROOT);
         if (!hasImage && (q.equals("नमस्ते")||q.equals("हेलो")||q.equals("hello")||q.equals("hi")||q.equals("हाय")))
             return new Decision(Route.LOCAL_RULE,"स्थानीय अभिवादन","नमस्ते! मैं यहाँ हूँ। बताइए, कैसे मदद करूँ?");
@@ -62,6 +73,9 @@ public final class DeviCentralMind {
                 BLOCK_SENSITIVE);
         if (!hasImage && localModelEnabled)
             return new Decision(Route.LOCAL_LLM,"उपयोगकर्ता द्वारा सक्षम स्थानीय Gemma/Qwen-compatible runtime",null);
+        if (!cloudApiEnabled)
+            return new Decision(Route.BLOCKED,"Cloud/API master switch OFF है; कोई data Cloud पर नहीं भेजा गया",null,
+                BLOCK_CLOUD_DISABLED);
         if (!cloudConsent)
             return new Decision(Route.BLOCKED,"Cloud/API consent नहीं दिया गया",null,
                 BLOCK_CLOUD_CONSENT);

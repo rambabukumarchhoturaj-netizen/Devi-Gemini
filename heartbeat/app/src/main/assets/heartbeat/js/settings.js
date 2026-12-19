@@ -1,4 +1,4 @@
-/* DEVI Settings: 12 sections, each on its own nested page.
+/* DEVI Settings: 13 sections, each on its own nested page.
    Native Keystore bridge stays the only place that touches the Gemini key. */
 (function(){
  "use strict";
@@ -27,13 +27,17 @@
    {id:"memory", icon:"✿", title:"Memory Settings",
     desc:"Local memories और chat history"},
    {id:"connectors", icon:"🔌", title:"Connectivity / Connectors",
-    desc:"Tool registry और real capability status"}
+    desc:"Tool registry और real capability status"},
+   {id:"device", icon:"📱", title:"Device Info & Permissions",
+    desc:"फोन की पूरी जानकारी, permissions और buttons"}
  ];
 
  let settingsOpen = false;
  let stack = [];
  let state = {};
  let system = {};
+ let deviceInfo = {};
+ let localModels = [];
  let pendingSave = false;
  let lastVoices = [];
  let selectedVoice = "";
@@ -82,6 +86,73 @@
 
  function consentLabel(flag){
    return consentOn(flag) ? "ON" : "OFF";
+ }
+
+ function cloudApiEnabledUi(){
+   if(state.cloudApiEnabled === false) return false;
+   if(state.consent && state.consent.cloudApiEnabled === false) return false;
+   return true;
+ }
+
+ function cloudApiActiveUi(){
+   if(!cloudApiEnabledUi()) return false;
+   if(state.cloudActive === true) return true;
+   if(state.consent && state.consent.cloudActive === true) return true;
+   return consentOn("cloud") && consentOn("paid");
+ }
+
+ function cloudStatusLabel(){
+   if(!cloudApiEnabledUi()) return "OFF · कोई Gemini cloud/API request नहीं";
+   return cloudApiActiveUi() ? "ON · consent दी गई" : "Standby · consent बाकी";
+ }
+
+ function cloudStatusTone(){
+   if(!cloudApiEnabledUi()) return "Unavailable";
+   return cloudApiActiveUi() ? "Available" : "Pending";
+ }
+
+ function fmtBytes(value){
+   if(value == null || !isFinite(Number(value))) return "…";
+   let n = Number(value);
+   const units = ["B", "KB", "MB", "GB", "TB"];
+   let i = 0;
+   while(n >= 1024 && i < units.length - 1){ n = n / 1024; i++; }
+   return (i === 0 ? n.toFixed(0) : n.toFixed(1)) + " " + units[i];
+ }
+
+ function localTestText(){
+   if(state.localModelTestRunning) return "Testing · local endpoint…";
+   if(state.localModelTestError) return "Failed · " + state.localModelTestError;
+   if(state.localModelVerified){
+     const ms = Number(state.localModelTestDurationMs);
+     return "OK · " + (isFinite(ms) && ms > 0
+       ? (ms / 1000).toFixed(1) + "s" : "reply मिला")
+       + " · कोई cloud API नहीं";
+   }
+   return "Not tested";
+ }
+
+ function localTestTone(){
+   if(state.localModelTestRunning) return "Pending";
+   if(state.localModelTestError) return "Unavailable";
+   if(state.localModelVerified) return "Available";
+   return "Pending";
+ }
+
+ function batteryStatusLabel(code){
+   if(code == null || !isFinite(Number(code))) return "…";
+   const map = {1:"Unknown", 2:"Charging", 3:"Discharging", 4:"Not charging", 5:"Full"};
+   return map[Number(code)] || ("Code " + code);
+ }
+
+ function plugStatusLabel(code){
+   if(code == null || !isFinite(Number(code))) return "…";
+   code = Number(code);
+   const labels = [];
+   if(code & 1) labels.push("AC");
+   if(code & 2) labels.push("USB");
+   if(code & 4) labels.push("Wireless");
+   return labels.length ? labels.join("+") : "Battery";
  }
 
  function setNote(text, error){
@@ -178,7 +249,18 @@
 
  function pageRoot(){
    return pageShell("Settings", "DEVI का व्यवस्थित control centre",
-     `<div class="devi-tile-list">
+     `<section class="devi-settings-card">
+        <h3>Cloud / API Master Switch</h3>
+        <p class="devi-small-note">जब API की जरूरत न हो तो इसे OFF करें —
+        कोई Gemini cloud request नहीं जाएगी, cost/data बचेगा।</p>
+        ${statusRow("Cloud / API", "rootCloudStatus",
+          cloudStatusLabel(), cloudStatusTone())}
+        <div class="devi-action-row">
+          <button type="button" class="devi-action-button primary"
+            id="rootCloudToggle" data-cloud-toggle>Cloud/API ON/OFF (Master)</button>
+        </div>
+      </section>
+      <div class="devi-tile-list">
         ${SECTIONS.map(section =>
           tile(section.icon, section.title, section.desc, section.id)).join("")}
       </div>
@@ -252,7 +334,7 @@
    return pageShell("App जानकारी", "Build और architecture",
      `<section class="devi-settings-card">
         ${statusRow("App", "advAppName", "DEVI Gemini")}
-        ${statusRow("Version", "advAppVersion", "3.6.1-gemini (42)")}
+        ${statusRow("Version", "advAppVersion", "3.6.2-gemini (43)")}
         ${statusRow("UI", "advAppUi", "Heartbeat WebView")}
         ${statusRow("AI engine", "advAppEngine", "Gemini only")}
         ${statusRow("Tool registry", "advAppTools",
@@ -318,6 +400,16 @@
  function pageAi(){
    return pageShell("AI & API Settings", "Gemini API और providers",
      `<section class="devi-settings-card">
+        <h3>Cloud / API Master Switch</h3>
+        ${statusRow("Cloud / API", "aiCloudMasterStatus",
+          cloudStatusLabel(), cloudStatusTone())}
+        <p class="devi-small-note">OFF करते ही कोई Gemini/cloud request नहीं जाएगी।
+        Local AI और device features अलग से काम करते रहेंगे।</p>
+        <div class="devi-action-row">
+          ${actionButton("Cloud/API ON/OFF (Master)", "aiCloudMasterToggle", "primary")}
+        </div>
+      </section>
+      <section class="devi-settings-card">
         ${statusRow("API key", "aiKeyState",
           state.keySaved ? "Saved · encrypted" : "Not saved",
           state.keySaved ? "Available" : "Unavailable")}
@@ -344,8 +436,83 @@
       <div class="devi-tile-list">
         ${tile("🔑", "Gemini API", "Key setup, connection test और disconnect", "ai/gemini")}
         ${tile("◈", "Model Configuration", "Text models और capability filter", "ai/models")}
+        ${tile("🧠", "Local AI (Free, No API Key)", "Loopback model + Android device TTS", "ai/local")}
         ${tile("🔌", "Other AI Providers", "कौन से providers मौजूद हैं", "ai/providers")}
       </div>`);
+ }
+
+ function pageAiLocal(){
+   const enabled = state.localModelEnabled === true;
+   const models = Array.isArray(state.localModels) ? state.localModels : [];
+   const modelText = models.length
+     ? "Live models: " + models.join(", ")
+     : "Models list अभी खाली है; Local models refresh या Test करें।";
+   return pageShell("Local AI (Free, No API Key)",
+     "Loopback model + Android device TTS",
+     `<section class="devi-settings-card">
+        <h3>Free / No-API-Key Local AI</h3>
+        <p class="devi-small-note">कोई hosted OpenCode free model बिना account/API
+        key के उपलब्ध नहीं होता, इसलिए यह app नकली connection नहीं दिखाता। यह page
+        इस डिवाइस पर चल रहे किसी भी OpenAI-compatible local server (llama.cpp
+        llama-server, Ollama, LM Studio या Devi Python Mind) को 127.0.0.1 पर
+        जोड़ता है — कोई API key नहीं, कोई cloud data नहीं। Server अलग से चालू
+        होना जरूरी है।</p>
+        ${statusRow("Local AI switch", "localEnableStatus",
+          enabled ? "ON" : "OFF", enabled ? "Available" : "Pending")}
+        ${statusRow("Local model test", "localTestStatus",
+          localTestText(), localTestTone())}
+        ${statusRow("Local endpoint", "localEndpointStatus",
+          state.localModelEndpoint || "http://127.0.0.1:8080")}
+        ${statusRow("Local AI status", "localStatusRow",
+          state.localAiStatus || "…",
+          state.localModelVerified ? "Available"
+            : state.localModelTestError ? "Unavailable" : "Pending")}
+        ${statusRow("Device TTS voice", "localTtsStatus",
+          state.localTtsStatus || "…")}
+        <div class="devi-action-row">
+          ${actionButton("Local AI ON/OFF", "localModelToggle", "primary")}
+          ${actionButton("🔍 Test local model", "localModelTest")}
+          ${actionButton("↻ Local models", "localModelsRefresh")}
+        </div>
+      </section>
+      <section class="devi-settings-card">
+        <h3>Endpoint सेटअप (loopback only)</h3>
+        <input id="localEndpointInput" class="devi-settings-input" type="text"
+          placeholder="http://127.0.0.1:8080"
+          value="${escapeHtml(state.localModelEndpoint || "http://127.0.0.1:8080")}"
+          autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div class="devi-action-row">
+          ${actionButton("Endpoint सेव करें", "localEndpointSave", "primary")}
+        </div>
+        <input id="localModelInput" class="devi-settings-input" type="text"
+          placeholder="Model नाम (optional, जैसे llama3.2 / qwen2.5)"
+          value="${escapeHtml(state.localModelName || "")}"
+          autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div class="devi-action-row">
+          ${actionButton("Model नाम सेव करें", "localModelNameSave")}
+        </div>
+        <input id="localTokenInput" class="devi-settings-input" type="password"
+          placeholder="Optional bearer token (सिर्फ local server के लिए)"
+          autocomplete="off" autocapitalize="off" spellcheck="false">
+        <div class="devi-action-row">
+          ${actionButton("Token सेव करें", "localTokenSave")}
+        </div>
+        <div id="localModelsList" class="devi-status-line status-pending">${escapeHtml(modelText)}</div>
+        <p class="devi-small-note">Non-local host अस्वीकार होगा; app कभी local
+        endpoint के बाहर data नहीं भेजता। Token Keystore-encrypted storage में
+        रहता है और JS में वापस नहीं पढ़ा जाता।</p>
+      </section>
+      <section class="devi-settings-card">
+        <h3>कैसे चलाएँ</h3>
+        <p class="devi-small-note">1. Device या PC पर local OpenAI-compatible server
+        चालू करें, जैसे Termux में llama.cpp: llama-server -m model.gguf
+        --host 127.0.0.1 --port 8080</p>
+        <p class="devi-small-note">2. ऊपर Endpoint (और जरूरत हो तो Model नाम) सेव करें।</p>
+        <p class="devi-small-note">3. Local AI ON करें और Test local model दबाएँ;
+        असली reply मिलने पर ही OK दिखेगा।</p>
+        <p class="devi-small-note">4. Cloud/API Master OFF रखें — फिर chat जवाब
+        local model से आएगा और आवाज Android device TTS से तुरंत बनेगी।</p>
+      </section>`);
  }
 
  function pageAiGemini(){
@@ -430,10 +597,17 @@
           state.chatStatus || "Pending", state.chatStatus || "Pending")}
         ${statusRow("OpenRouter", "providerOpenRouter", "Removed from this build")}
         ${statusRow("Groq", "providerGroq", "Removed from this build")}
-        ${statusRow("Local model", "providerLocal", "Not connected")}
-        <p class="devi-small-note">DEVI इस build में Gemini-only है। हटाए गए
-        providers को UI में दोबारा नहीं जोड़ा गया, ताकि कोई झूठा "connected"
-        status न दिखे।</p>
+        ${statusRow("Local model", "providerLocal",
+          state.localAiStatus || "Not connected",
+          state.localModelVerified ? "Available"
+            : state.localModelTestError ? "Unavailable" : "Pending")}
+        <div class="devi-action-row">
+          ${actionButton("🧠 Local AI Setup (free, no API key)", "providerLocalOpen", "primary")}
+        </div>
+        <p class="devi-small-note">Gemini cloud provider है; Local AI वैकल्पिक
+        loopback server (llama.cpp/Ollama/LM Studio) है जिसे आप खुद device पर
+        चलाते हैं। हटाए गए providers या बिना server वाला local "connected"
+        status नहीं दिखाया जाता।</p>
       </section>`);
  }
 
@@ -626,6 +800,17 @@
    ];
    return pageShell("Privacy & Permissions", "Android permissions",
      `<section class="devi-settings-card">
+        <h3>Cloud / API Master Switch</h3>
+        ${statusRow("Cloud / API", "privacyCloudMasterStatus",
+          cloudStatusLabel(), cloudStatusTone())}
+        <p class="devi-small-note">जब API की जरूरत न हो, इसे OFF कर दें — कोई
+        Gemini request नहीं जाएगी। ON करने पर असली Android consent dialog
+        खुलेगा।</p>
+        <div class="devi-action-row">
+          ${actionButton("Cloud/API ON/OFF (Master)", "privacyCloudMasterToggle", "primary")}
+        </div>
+      </section>
+      <section class="devi-settings-card">
         ${rows.map(([key, label, usage]) => `
           <div class="devi-permission-row">
             <div>
@@ -712,6 +897,171 @@
       </section>`);
  }
 
+ function pageDevice(){
+   const d = deviceInfo || {};
+   const device = d.device || {};
+   const display = d.display || {};
+   const hardware = d.hardware || {};
+   const memory = d.memory || {};
+   const storage = d.storage || {};
+   const battery = d.battery || {};
+   const network = d.network || {};
+   const app = d.app || {};
+   const permissions = d.permissions || {};
+   const security = d.security || {};
+   const abis = Array.isArray(device.abis) && device.abis.length
+     ? device.abis.join(", ") : "…";
+   const addresses = Array.isArray(network.addresses) && network.addresses.length
+     ? network.addresses.join(", ") : "…";
+   const permLabel = (key) => permissions[key] || "unknown";
+   const info = (label, id, value) =>
+     statusRow(label, id, value == null || value === "" ? "…" : String(value), "Pending");
+   return pageShell("Device Info & Permissions",
+     "फोन की पूरी असली जानकारी, permissions और buttons",
+     `<section class="devi-settings-card">
+        <h3>📱 Phone / Device</h3>
+        ${info("Manufacturer", "devManufacturer", device.manufacturer)}
+        ${info("Brand", "devBrand", device.brand)}
+        ${info("Model", "devModel", device.model)}
+        ${info("Device code", "devDevice", device.device)}
+        ${info("Product", "devProduct", device.product)}
+        ${info("Board", "devBoard", device.board)}
+        ${info("Hardware", "devHardware", device.hardware)}
+        ${info("ABIs", "devAbis", abis)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>🤖 Android / OS</h3>
+        ${info("Android version", "devOsRelease", device.osRelease)}
+        ${info("SDK / API level", "devSdkInt", device.sdkInt)}
+        ${info("Security patch", "devSecurityPatch", device.securityPatch)}
+        ${info("Build ID", "devBuildId", device.buildId)}
+        ${info("Build type", "devBuildType", device.buildType)}
+        ${info("Build tags", "devBuildTags", device.buildTags)}
+        ${info("Build fingerprint", "devFingerprint", device.fingerprint)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>🖥 Display</h3>
+        ${info("Resolution", "devResolution",
+          display.widthPx ? (display.widthPx + " × " + display.heightPx + " px") : "")}
+        ${info("Density (DPI)", "devDensityDpi", display.densityDpi)}
+        ${info("Diagonal (inches)", "devDiagonal", display.diagonalInches)}
+        ${info("Orientation", "devOrientation", display.orientation)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>⚙ Hardware</h3>
+        ${info("CPU cores", "devCpuCores", hardware.cpuCores)}
+        ${info("Architecture", "devArch", hardware.arch)}
+        ${info("Sensors", "devSensors", hardware.sensorCount)}
+        ${info("Cameras", "devCameras", hardware.cameraCount)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>🧠 Memory & Storage</h3>
+        ${info("RAM total", "devRamTotal", fmtBytes(memory.totalBytes))}
+        ${info("RAM available", "devRamAvailable", fmtBytes(memory.availableBytes))}
+        ${info("RAM used", "devRamUsed", fmtBytes(memory.usedBytes))}
+        ${info("App max heap", "devAppHeap", fmtBytes(memory.appMaxHeapBytes))}
+        ${info("Internal storage total", "devStorageTotal", fmtBytes(storage.internalTotalBytes))}
+        ${info("Internal storage free", "devStorageFree", fmtBytes(storage.internalAvailableBytes))}
+        ${info("Internal storage used", "devStorageUsed", fmtBytes(storage.internalUsedBytes))}
+        ${info("External app storage total", "devExternalTotal", fmtBytes(storage.externalTotalBytes))}
+      </section>
+      <section class="devi-settings-card">
+        <h3>🔋 Battery</h3>
+        ${info("Charge", "devBatteryPercent",
+          battery.percent != null ? (battery.percent + "%") : "")}
+        ${info("Status", "devBatteryStatus", batteryStatusLabel(battery.statusCode))}
+        ${info("Power source", "devBatteryPlugged", plugStatusLabel(battery.pluggedCode))}
+        ${info("Temperature", "devBatteryTemp",
+          battery.temperatureC != null ? (battery.temperatureC + " °C") : "")}
+        ${info("Voltage (mV)", "devBatteryVoltage", battery.voltageMv)}
+        ${info("Technology", "devBatteryTech", battery.technology)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>🌐 Network</h3>
+        ${info("Type", "devNetType", network.type)}
+        ${info("Connected", "devNetConnected", network.connected ? "Yes" : "No")}
+        ${info("Internet capability", "devNetInternet", network.internet ? "Yes" : "No")}
+        ${info("Validated", "devNetValidated", network.validated ? "Yes" : "No")}
+        ${info("Metered", "devNetMetered", network.metered ? "Yes" : "No")}
+        ${info("Down / Up (Kbps)", "devNetSpeed",
+          network.downstreamKbps != null
+            ? (network.downstreamKbps + " / " + network.upstreamKbps) : "")}
+        ${info("Addresses", "devNetAddresses", addresses)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>📦 App Info</h3>
+        ${info("App label", "devAppLabel", app.label)}
+        ${info("Package", "devAppPackage", app.packageName)}
+        ${info("Version", "devAppVersion",
+          app.versionName ? (app.versionName + " (" + app.versionCode + ")") : "")}
+        ${info("Target SDK", "devAppTargetSdk", app.targetSdk)}
+        ${info("First install", "devAppFirstInstall", app.firstInstall)}
+        ${info("Last update", "devAppLastUpdate", app.lastUpdate)}
+        ${info("Locale / Timezone", "devLocale",
+          (d.locale || "…") + " · " + (d.timezone || "…"))}
+        ${info("Uptime (seconds)", "devUptime", d.uptimeSeconds)}
+      </section>
+      <section class="devi-settings-card">
+        <h3>🛡 Permissions & Access</h3>
+        ${statusRow("Microphone", "devPermMic", permLabel("microphone"),
+          permLabel("microphone") === "granted" ? "Available" : "Unavailable")}
+        ${statusRow("Camera", "devPermCamera", permLabel("camera"),
+          permLabel("camera") === "granted" ? "Available" : "Unavailable")}
+        ${statusRow("Location", "devPermLocation", permLabel("location"),
+          permLabel("location") === "granted" ? "Available" : "Unavailable")}
+        ${statusRow("Notifications", "devPermNotifications", permLabel("notifications"),
+          permLabel("notifications") === "granted" ? "Available" : "Unavailable")}
+        ${statusRow("Phone state", "devPermPhone", permLabel("phoneState"),
+          permLabel("phoneState") === "granted" ? "Available" : "Unavailable")}
+        ${statusRow("Battery optimization exempt", "devPermBattery",
+          permissions.batteryOptimizationExempt ? "exempt" : "not exempt",
+          permissions.batteryOptimizationExempt ? "Available" : "Pending")}
+        ${statusRow("Notification listener", "devPermListener",
+          permissions.notificationListener ? "granted" : "not granted",
+          permissions.notificationListener ? "Available" : "Pending")}
+        ${statusRow("Accessibility service", "devPermAccessibility",
+          permissions.accessibilityService ? "enabled" : "disabled",
+          permissions.accessibilityService ? "Available" : "Pending")}
+        <div class="devi-action-row">
+          <button type="button" class="devi-action-button primary"
+            data-permission="microphone">🎙 Mic permission</button>
+          <button type="button" class="devi-action-button"
+            data-permission="camera">📷 Camera permission</button>
+          <button type="button" class="devi-action-button"
+            data-permission="location">📍 Location permission</button>
+          <button type="button" class="devi-action-button"
+            data-permission="notifications">🔔 Notification permission</button>
+          <button type="button" class="devi-action-button"
+            data-permission="phone_state">📞 Phone state permission</button>
+          <button type="button" class="devi-action-button"
+            data-permission="battery">🔋 Battery exemption</button>
+          <button type="button" class="devi-action-button"
+            data-permission="notification_listener">🔔 Listener access settings</button>
+          <button type="button" class="devi-action-button"
+            data-permission="accessibility">♿ Accessibility settings</button>
+          <button type="button" class="devi-action-button"
+            id="deviceAppSettings">⚙ App settings खोलें</button>
+          <button type="button" class="devi-action-button"
+            id="deviceRefresh">↻ Device info refresh</button>
+        </div>
+        <p class="devi-small-note">Permission buttons असली Android permission
+        dialog या system settings खोलते हैं। ग्रांट/डिनाई status ऊपर live Android
+        APIs से आता है; कोई fake granted नहीं दिखाया जाता।</p>
+      </section>
+      <section class="devi-settings-card">
+        <h3>🔒 Security & Privacy</h3>
+        ${info("Screen lock secure", "devScreenLock",
+          security.screenLockSecure ? "Yes" : "No")}
+        ${info("Cleartext traffic", "devCleartext", security.appCleartextTraffic)}
+        ${info("API key storage", "devKeyStorage", security.apiKeyStorage)}
+        ${info("Background upload", "devBackgroundUpload", security.backgroundUpload)}
+        ${statusRow("Cloud/API master", "devCloudMaster",
+          cloudStatusLabel(), cloudStatusTone())}
+        ${info("Local AI", "devLocalMaster",
+          security.localModelEnabled ? "ON" : "OFF")}
+      </section>`);
+ }
+
  /* ---------------------------- rendering ---------------------------- */
 
  const PAGES = {
@@ -739,7 +1089,9 @@
    "notifications": pageNotifications,
    "privacy": pagePrivacy,
    "memory": pageMemory,
-   "connectors": pageConnectors
+   "connectors": pageConnectors,
+   "device": pageDevice,
+   "ai/local": pageAiLocal
  };
 
  function currentPath(){
@@ -775,6 +1127,11 @@
 
    if(noteText) setNote(noteText, noteError);
    try{ window.scrollTo(0,0); }catch(error){}
+   try{
+     if(document.scrollingElement) document.scrollingElement.scrollTop = 0;
+     if(document.documentElement) document.documentElement.scrollTop = 0;
+     if(document.body) document.body.scrollTop = 0;
+   }catch(error){}
  }
 
  function bindCommon(){
@@ -1048,6 +1405,75 @@
    if(el("toolsOpenAi")){
      el("toolsOpenAi").onclick = ()=> go("ai");
    }
+
+   ["rootCloudToggle", "aiCloudMasterToggle",
+    "privacyCloudMasterToggle"].forEach(id=>{
+     if(el(id)) el(id).onclick = ()=> bridgeCall(
+       "setCloudApiEnabled", !cloudApiEnabledUi());
+   });
+
+   if(el("providerLocalOpen")){
+     el("providerLocalOpen").onclick = ()=> go("ai/local");
+   }
+
+   if(el("localModelToggle")){
+     el("localModelToggle").onclick = ()=> bridgeCall(
+       "setLocalModelEnabled", state.localModelEnabled !== true);
+   }
+   if(el("localEndpointSave")){
+     el("localEndpointSave").onclick = ()=>{
+       const input = el("localEndpointInput");
+       const value = input ? input.value.trim() : "";
+       if(!value){
+         setNote("Loopback endpoint लिखें, जैसे http://127.0.0.1:8080", true);
+         return;
+       }
+       if(bridgeCall("saveLocalModelEndpoint", value) === null){
+         setNote("Android bridge उपलब्ध नहीं है।", true);
+       }
+     };
+   }
+   if(el("localModelNameSave")){
+     el("localModelNameSave").onclick = ()=>{
+       const input = el("localModelInput");
+       const value = input ? input.value.trim() : "";
+       bridgeCall("saveLocalModelName", value);
+     };
+   }
+   if(el("localTokenSave")){
+     el("localTokenSave").onclick = ()=>{
+       const input = el("localTokenInput");
+       const value = input ? input.value.trim() : "";
+       if(bridgeCall("saveLocalMindToken", value) !== null && input){
+         input.value = "";
+       }
+     };
+   }
+   if(el("localModelTest")){
+     el("localModelTest").onclick = ()=>{
+       setText("localTestStatus", "Testing · local endpoint…", "Pending");
+       setNote("Local model test चल रहा है (कोई cloud/API नहीं)…", false);
+       bridgeCall("testLocalModel");
+     };
+   }
+   if(el("localModelsRefresh")){
+     el("localModelsRefresh").onclick = ()=>{
+       setNote("Local models list load हो रही है…", false);
+       bridgeCall("refreshLocalModels");
+     };
+   }
+
+   if(el("deviceAppSettings")){
+     el("deviceAppSettings").onclick = ()=> bridgeCall(
+       "openAppSettings", "app");
+   }
+   if(el("deviceRefresh")){
+     el("deviceRefresh").onclick = ()=>{
+       requestSystem();
+       requestDeviceInfo();
+       setNote("Device info refresh हुआ।", false);
+     };
+   }
  }
 
  /* ----------------------------- state ------------------------------ */
@@ -1165,6 +1591,32 @@
    if(el("aiInternet")){
      setText("aiInternet", system.internet === true ? "Available" : "Unavailable",
        system.internet === true ? "Available" : "Unavailable");
+   }
+
+   ["rootCloudStatus", "aiCloudMasterStatus",
+    "privacyCloudMasterStatus", "devCloudMaster"].forEach(id=>{
+     setText(id, cloudStatusLabel(), cloudStatusTone());
+   });
+   setText("providerLocal", state.localAiStatus || "Not connected",
+     state.localModelVerified ? "Available"
+       : state.localModelTestError ? "Unavailable" : "Pending");
+   if(el("localEnableStatus")){
+     const enabled = state.localModelEnabled === true;
+     setText("localEnableStatus", enabled ? "ON" : "OFF",
+       enabled ? "Available" : "Pending");
+     setText("localTestStatus", localTestText(), localTestTone());
+     setText("localEndpointStatus",
+       state.localModelEndpoint || "http://127.0.0.1:8080", "Pending");
+     setText("localStatusRow", state.localAiStatus || "…",
+       state.localModelVerified ? "Available"
+         : state.localModelTestError ? "Unavailable" : "Pending");
+     setText("localTtsStatus", state.localTtsStatus || "…",
+       state.localTtsStatus ? "Available" : "Pending");
+     const models = Array.isArray(state.localModels) ? state.localModels : [];
+     setText("localModelsList", models.length
+       ? ("Live models: " + models.join(", "))
+       : "Models list अभी खाली है; Local models refresh या Test करें।",
+       models.length ? "Available" : "Pending");
    }
 
    ["aiCloudConsent","privacyCloudConsent"].forEach(id=>{
@@ -1301,7 +1753,16 @@
    if(typeof registryRaw === "string" && window.DEVI_TOOLS){
      try{ window.DEVI_TOOLS.setState(JSON.parse(registryRaw)); }catch(error){}
    }
+   requestDeviceInfo();
    if(settingsOpen) refresh();
+ }
+
+ function requestDeviceInfo(){
+   const raw = bridgeCall("deviceInfoJson");
+   if(typeof raw === "string"){
+     try{ deviceInfo = JSON.parse(raw) || {}; }catch(error){ deviceInfo = {}; }
+   }
+   if(settingsOpen && currentPath() === "device") render();
  }
 
  window.deviGeminiEvent = function(payload){

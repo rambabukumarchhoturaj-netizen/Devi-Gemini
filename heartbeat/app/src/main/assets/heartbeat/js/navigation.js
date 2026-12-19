@@ -51,6 +51,11 @@
 
  function scrollTop(){
    try{ window.scrollTo(0, 0); }catch(error){}
+   try{
+     if(document.scrollingElement) document.scrollingElement.scrollTop = 0;
+     if(document.documentElement) document.documentElement.scrollTop = 0;
+     if(document.body) document.body.scrollTop = 0;
+   }catch(error){}
  }
 
  // Renders one inner page. Returns false for an unknown page so the caller

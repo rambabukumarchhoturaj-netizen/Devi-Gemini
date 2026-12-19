@@ -45,6 +45,47 @@ public final class GeminiSpeechChunker {
         return chunks;
     }
 
+    /**
+     * Streaming-friendly split: the first chunk is deliberately short so the
+     * first TTS request returns and playback starts quickly, while later
+     * chunks stay larger to reduce the number of requests.
+     */
+    public static List<String> splitForStreaming(String text, int firstMaxChars,
+                                                  int followingMaxChars) {
+        int firstLimit = Math.max(24, firstMaxChars);
+        int restLimit = Math.max(firstLimit, followingMaxChars);
+        List<String> base = split(text, restLimit);
+        if (base.isEmpty()) return base;
+        String head = base.get(0);
+        if (head.length() <= firstLimit) return base;
+
+        int cut = -1;
+        int scanFrom = Math.min(firstLimit, head.length() - 1);
+        for (int i = scanFrom; i > 0; i--) {
+            char c = head.charAt(i - 1);
+            if (c == '।' || c == '.' || c == '!' || c == '?' || c == '\n'
+                    || c == ';' || c == ',' ) {
+                cut = i;
+                break;
+            }
+        }
+        if (cut <= 0) {
+            int space = head.lastIndexOf(' ', scanFrom);
+            if (space > 0) cut = space + 1;
+        }
+        if (cut <= 0) cut = Math.min(firstLimit, head.length());
+
+        String first = head.substring(0, cut).trim();
+        String remainder = head.substring(cut).trim();
+        if (first.isEmpty()) return base;
+
+        ArrayList<String> out = new ArrayList<>();
+        out.add(first);
+        if (!remainder.isEmpty()) out.add(remainder);
+        for (int i = 1; i < base.size(); i++) out.add(base.get(i));
+        return out;
+    }
+
     private static void flush(List<String> chunks, StringBuilder current) {
         if (current.length() == 0) return;
         chunks.add(current.toString().trim());

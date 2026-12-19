@@ -67,4 +67,27 @@ public class DeviCentralMindTest {
             "यह फोटो समझाओ", true, true, true, true);
         assertEquals(DeviCentralMind.Route.CLOUD, decision.route);
     }
+
+    @Test
+    public void cloudMasterSwitchOffBlocksCloudEvenWithConsents() {
+        DeviCentralMind.Decision decision = DeviCentralMind.decideFor(
+            "वेबसाइट बनाओ", true, false, true, true, false);
+        assertEquals(DeviCentralMind.Route.BLOCKED, decision.route);
+        assertEquals(DeviCentralMind.BLOCK_CLOUD_DISABLED, decision.blockCode);
+        assertTrue(decision.reason.contains("master switch OFF"));
+    }
+
+    @Test
+    public void cloudMasterSwitchOffStillAllowsLocalModelRoute() {
+        DeviCentralMind.Decision decision = DeviCentralMind.decideFor(
+            "वेबसाइट बनाओ", false, true, true, true, false);
+        assertEquals(DeviCentralMind.Route.LOCAL_LLM, decision.route);
+    }
+
+    @Test
+    public void cloudMasterSwitchDefaultEnabledKeepsConsentGate() {
+        DeviCentralMind.Decision decision = DeviCentralMind.decideFor(
+            "वेबसाइट बनाओ", false, false, true, true, true);
+        assertEquals(DeviCentralMind.Route.CLOUD, decision.route);
+    }
 }

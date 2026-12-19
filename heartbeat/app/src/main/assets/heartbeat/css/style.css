@@ -315,8 +315,11 @@ body{
 
 
 /* MOBILE VIEWPORT + SAFE-AREA FIT */
-html{min-height:100%;width:100%;overflow-x:hidden;-webkit-text-size-adjust:100%;}
-body{min-height:100vh;min-height:100dvh;width:100%;padding:0;margin:0;overflow-x:hidden;}
+/* Document/viewport scroll stays on <html>; never make <body> its own
+   scroll container or Android WebView swallows touch scrolling on inner
+   pages (weather, settings, device info). */
+html{min-height:100%;width:100%;overflow-x:hidden;overflow-y:auto;-webkit-text-size-adjust:100%;}
+body{min-height:100vh;min-height:100dvh;width:100%;padding:0;margin:0;overflow-x:hidden;overflow-y:visible;}
 .app{width:100%;max-width:520px;min-height:100vh;min-height:100dvh;padding-bottom:calc(82px + env(safe-area-inset-bottom));}
 header{padding-top:calc(13px + env(safe-area-inset-top));}
 .bottom-nav{padding-bottom:calc(9px + env(safe-area-inset-bottom));}
@@ -1835,7 +1838,13 @@ body:not(.devi-home-active) .app {
 
 
 /* STAGE 9-N: HEARTBEAT CHAT-ONLY MODE */
-html,
+html {
+    width: 100%;
+    height: auto;
+    min-height: 100%;
+    margin: 0;
+}
+
 body.heartbeat-chat-only {
     width: 100%;
     height: 100%;
@@ -2031,20 +2040,34 @@ body:not(.devi-home-active) .app > header {
 /* Inner pages scroll as a normal document; no clipped content on small
    screens and no leftover space reserved for the hidden Home buttons. */
 body.devi-inner-page {
-  overflow-y: auto;
+  overflow-y: visible;
   overflow-x: hidden;
+  height: auto;
+  max-height: none;
   -webkit-overflow-scrolling: touch;
 }
 body.devi-inner-page .app {
   min-height: 100vh;
   min-height: 100dvh;
+  height: auto;
+  max-height: none;
   padding-bottom: env(safe-area-inset-bottom);
 }
 body.devi-inner-page #content {
   display: block;
   width: 100%;
   min-height: 0;
+  height: auto;
+  max-height: none;
+  overflow: visible;
   padding: 6px 12px calc(18px + env(safe-area-inset-bottom));
+}
+body.devi-inner-page .devi-mobile-page,
+body.devi-inner-page .devi-page-scroll {
+  display: block;
+  height: auto;
+  max-height: none;
+  overflow: visible;
 }
 
 /* Full-screen inner pages fill the viewport now that the global header is
@@ -2104,8 +2127,12 @@ body.devi-inner-page .devi-chat-screen {
   overflow-wrap: anywhere;
 }
 .devi-page-scroll {
+  display: block;
   width: 100%;
   min-width: 0;
+  height: auto;
+  max-height: none;
+  overflow: visible;
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
   touch-action: pan-y;
 }

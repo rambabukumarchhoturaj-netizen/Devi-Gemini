@@ -606,7 +606,8 @@ public class DeviVoiceSessionService extends Service
                         );
 
                         boolean cloudAllowed =
-                            prefs.getBoolean("cloud_use_consent", false)
+                            prefs.getBoolean("cloud_api_enabled", true)
+                            && prefs.getBoolean("cloud_use_consent", false)
                             && prefs.getBoolean("paid_api_consent", false);
 
                         if (cloudAllowed) {
@@ -622,7 +623,8 @@ public class DeviVoiceSessionService extends Service
 
                 } else if (decision.route == DeviCentralMind.Route.CLOUD) {
                     boolean cloudAllowed =
-                        prefs.getBoolean("cloud_use_consent", false)
+                        prefs.getBoolean("cloud_api_enabled", true)
+                        && prefs.getBoolean("cloud_use_consent", false)
                         && prefs.getBoolean("paid_api_consent", false);
 
                     if (cloudAllowed) {
@@ -673,7 +675,8 @@ public class DeviVoiceSessionService extends Service
             String question
     ) throws Exception {
         boolean cloudAllowed =
-            prefs.getBoolean("cloud_use_consent", false)
+            prefs.getBoolean("cloud_api_enabled", true)
+            && prefs.getBoolean("cloud_use_consent", false)
             && prefs.getBoolean("paid_api_consent", false);
 
         if (!cloudAllowed) {
@@ -976,6 +979,8 @@ public class DeviVoiceSessionService extends Service
     private void showWakeNotification() {
 
         Intent openIntent = new Intent(this, MainActivity.class);
+        openIntent.setAction(Intent.ACTION_MAIN);
+        openIntent.addCategory(Intent.CATEGORY_LAUNCHER);
         openIntent.putExtra("devi_wake_detected", true);
         openIntent.addFlags(
             Intent.FLAG_ACTIVITY_CLEAR_TOP

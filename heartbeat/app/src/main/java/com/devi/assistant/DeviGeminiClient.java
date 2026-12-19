@@ -26,6 +26,8 @@ public final class DeviGeminiClient {
     // Connection test must finish quickly even on a poor mobile network.
     private static final int TEST_CONNECT_TIMEOUT_MS = 5000;
     private static final int TEST_READ_TIMEOUT_MS = 12000;
+    /** Last TTS model that actually returned audio; avoids per-chunk /models calls. */
+    private static volatile String cachedTtsModel = "";
 
     public static final class ApiException extends Exception {
         public final int code;
@@ -432,6 +434,21 @@ public final class DeviGeminiClient {
             throw new Exception("पहले Settings में Natural Voice चुनें।");
         }
 
+        String cleanText = text.trim();
+        String cleanVoice = voiceName.trim();
+
+        // Fast path: reuse the last working TTS model so each chunk needs
+        // exactly one POST and no repeated /models catalog download.
+        String cached = cachedTtsModel;
+        if (cached != null && !cached.isEmpty()) {
+            try {
+                return generateTtsOnce(cleanKey, cleanText, cleanVoice, cached);
+            } catch (ApiException e) {
+                if (e.code != 404 && e.code != 400) throw e;
+                cachedTtsModel = "";
+            }
+        }
+
         List<GeminiModelCatalog.Model> ttsModels =
             discoverTtsModels(cleanKey);
         if (ttsModels.isEmpty()) {
@@ -441,8 +458,10 @@ public final class DeviGeminiClient {
         Exception last = null;
         for (GeminiModelCatalog.Model model : ttsModels) {
             try {
-                return generateTtsOnce(
-                    cleanKey, text.trim(), voiceName.trim(), model.id);
+                JSONObject result =
+                    generateTtsOnce(cleanKey, cleanText, cleanVoice, model.id);
+                cachedTtsModel = model.id;
+                return result;
             } catch (ApiException e) {
                 if (e.code != 404 && e.code != 400) throw e;
                 last = e;
@@ -450,6 +469,26 @@ public final class DeviGeminiClient {
         }
         throw new Exception("कोई Gemini TTS model इस voice के साथ काम नहीं कर पाया।"
             + (last == null ? "" : " " + last.getMessage()));
+    }
+
+    /** Discovers and remembers a working TTS model ahead of the next answer. */
+    public String primeTtsModel(String key) throws Exception {
+        String cleanKey = requireKey(key);
+        String cached = cachedTtsModel;
+        if (cached != null && !cached.isEmpty()) return cached;
+        List<GeminiModelCatalog.Model> ttsModels =
+            discoverTtsModels(cleanKey);
+        if (ttsModels.isEmpty()) return "";
+        cachedTtsModel = ttsModels.get(0).id;
+        return cachedTtsModel;
+    }
+
+    public static String cachedTtsModelId() {
+        return cachedTtsModel;
+    }
+
+    public static void clearCachedTtsModel() {
+        cachedTtsModel = "";
     }
 
     private JSONObject generateTtsOnce(String key, String text,

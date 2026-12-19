@@ -1,4 +1,4 @@
-name: Build DEVI Heartbeat 3.6.1 FastTest AntiGem APK
+name: Build DEVI Heartbeat 3.6.2 Fixes AntiGem APK
 
 on:
   workflow_dispatch:
@@ -6,6 +6,7 @@ on:
     branches:
       - ci/devi-3.6-antigem-heartbeat-actions
       - fix/devi-3.6-fast-gemini-test-status
+      - fix/devi-3.6.2-scroll-cloud-device-voice
     paths:
       - 'heartbeat/**'
       - '.github/workflows/devi-3.6-antigem-build.yml'
@@ -22,7 +23,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout DEVI Heartbeat 3.6.1 FastTest source
+      - name: Checkout DEVI Heartbeat 3.6.2 Fixes source
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
@@ -52,12 +53,13 @@ jobs:
         run: |
           set -euo pipefail
           grep -q "'com.devi.gemini'" app/build.gradle
-          grep -q "versionCode 42" app/build.gradle
-          grep -q "'3.6.1-gemini'" app/build.gradle
+          grep -q "versionCode 43" app/build.gradle
+          grep -q "'3.6.2-gemini'" app/build.gradle
           test -f app/src/main/java/com/devi/assistant/AntiGemEngine.java
           test -f app/src/main/java/com/devi/assistant/DeviToolOrchestrator.java
           test -f app/src/main/java/com/devi/assistant/DeviToolRegistry.java
           test -f app/src/main/java/com/devi/assistant/DeviGeminiClient.java
+          test -f app/src/main/java/com/devi/assistant/DeviLocalModelClient.java
           test -f app/src/main/jniLibs/arm64-v8a/libantigem_bridge.so
           test -f app/src/main/assets/heartbeat/index.html
           test -f app/src/main/assets/heartbeat/js/settings.js
@@ -67,7 +69,15 @@ jobs:
           grep -q "pickDefaultTextModel" app/src/main/java/com/devi/assistant/GeminiModelCatalog.java
           grep -q "geminiTestStatus" app/src/main/assets/heartbeat/js/settings.js
           grep -q "geminiTestText" app/src/main/assets/heartbeat/js/settings.js
-          echo "Source confirmed: DEVI Heartbeat UI + AntiGem engine + Gemini client + fast connection test (com.devi.gemini 3.6.1-gemini vc42)"
+          grep -q "setCloudApiEnabled" app/src/main/java/com/devi/assistant/MainActivity.java
+          grep -q "buildDeviceInfoJson" app/src/main/java/com/devi/assistant/MainActivity.java
+          grep -q "splitForStreaming" app/src/main/java/com/devi/assistant/GeminiSpeechChunker.java
+          grep -q "cachedTtsModel" app/src/main/java/com/devi/assistant/DeviGeminiClient.java
+          grep -q "saveLocalModelEndpoint" app/src/main/java/com/devi/assistant/MainActivity.java
+          grep -q "ai/local" app/src/main/assets/heartbeat/js/settings.js
+          grep -q "3.6.2-gemini (43)" app/src/main/assets/heartbeat/js/settings.js
+          grep -q "data-cloud-toggle" app/src/main/assets/heartbeat/js/settings.js
+          echo "Source confirmed: DEVI Heartbeat UI + AntiGem engine + Gemini client + scroll/cloud/device/local-voice fixes (com.devi.gemini 3.6.2-gemini vc43)"
 
       - name: Run Heartbeat web UI tests
         working-directory: heartbeat
@@ -75,12 +85,13 @@ jobs:
           set -euo pipefail
           node web-tests/settings-structure-test.js
           node web-tests/navigation-test.js
+          node web-tests/fixes-regression-test.js
 
-      - name: Run DEVI 3.6.1 unit tests
+      - name: Run DEVI 3.6.2 unit tests
         working-directory: heartbeat
         run: ./gradlew --no-daemon :app:testDebugUnitTest
 
-      - name: Build full DEVI Heartbeat 3.6.1 Android project
+      - name: Build full DEVI Heartbeat 3.6.2 Android project
         working-directory: heartbeat
         run: ./gradlew --no-daemon :app:assembleDebug
 
@@ -97,8 +108,8 @@ jobs:
           "$BT/aapt2" dump badging "$APK" > apk-badging.txt
           grep -E "^package:|^application-label:" apk-badging.txt
           grep -q "name='com.devi.gemini'" apk-badging.txt
-          grep -q "versionCode='42'" apk-badging.txt
-          grep -q "versionName='3.6.1-gemini'" apk-badging.txt
+          grep -q "versionCode='43'" apk-badging.txt
+          grep -q "versionName='3.6.2-gemini'" apk-badging.txt
           grep -q "application-label:'Devi Gemini'" apk-badging.txt
           bash "$BT/apksigner" verify --verbose --print-certs "$APK" > apk-signature.txt 2>&1
           cat apk-signature.txt
@@ -110,7 +121,10 @@ jobs:
           grep -q "assets/heartbeat/js/settings.js" apk-contents.txt
           unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "geminiTestStatus"
           unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "geminiTestText"
-          unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "3.6.1-gemini (42)"
+          unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "3.6.2-gemini (43)"
+          unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "pageDevice"
+          unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "pageAiLocal"
+          unzip -p "$APK" assets/heartbeat/js/settings.js | grep -q "setCloudApiEnabled"
           BRIDGE_SHA=$(unzip -p "$APK" lib/arm64-v8a/libantigem_bridge.so | sha256sum | cut -d' ' -f1)
           test "$BRIDGE_SHA" = "c10901cac186b3dfba8f5ab1e2b33e3b527b836abf4711619698fb9752b733bd"
           python3 - <<'PY'
@@ -137,6 +151,11 @@ jobs:
               "startGeminiTest",
               "buildFastTestRequest",
               "pickDefaultTextModel",
+              "DeviLocalModelClient",
+              "setCloudApiEnabled",
+              "buildDeviceInfoJson",
+              "splitForStreaming",
+              "primeTtsModel",
           ):
               assert token.encode() in dex, token
 
@@ -154,35 +173,36 @@ jobs:
               out.write(
                   f"tests={tests} failures={failures} errors={errors} skipped={skipped}\n"
               )
-          print("APK verified: AntiGem engine, orchestrator, tool registry, Gemini client, CentralMind, fast-test code and Heartbeat UI assets present")
+          print("APK verified: AntiGem engine, orchestrator, tool registry, Gemini client, CentralMind, fast-test, scroll/cloud/device/local-voice fixes and Heartbeat UI assets present")
           print(f"Unit tests verified: {tests} passed, {failures} failed, {errors} errors")
           PY
           {
             echo "status=verified"
-            echo "project=DEVI Heartbeat 3.6.1 FastTest AntiGem"
+            echo "project=DEVI Heartbeat 3.6.2 Fixes AntiGem"
             echo "package=com.devi.gemini"
-            echo "versionCode=42"
-            echo "versionName=3.6.1-gemini"
+            echo "versionCode=43"
+            echo "versionName=3.6.2-gemini"
             echo "label=Devi Gemini"
             echo "sha256=$(cut -d' ' -f1 apk-sha256.txt)"
             echo "antigem_bridge_sha256=$BRIDGE_SHA"
             echo "antigem_classes=AntiGemEngine,DeviToolOrchestrator,DeviToolRegistry"
             echo "heartbeat_ui=assets/heartbeat/index.html,assets/heartbeat/js/settings.js"
-            echo "ai_provider=Gemini API (OpenRouter was removed earlier in source history)"
+            echo "ai_provider=Gemini API + optional loopback local OpenAI-compatible model (no API key; user-run llama.cpp/Ollama/LM Studio); OpenRouter removed earlier"
             echo "fast_test=single tiny generateContent probe, 5s connect/12s read timeout, no duplicate model list, live Testing/OK/Failed status, auto-test after key save, auto-select default only when no model saved"
+            echo "fixes=inner-page scroll root fixed; Cloud/API master OFF clears consents and blocks all cloud calls; Device Info page with real Android data and permission buttons; loopback Local AI page (free, no API key) with honest hosted-model note; Gemini TTS model cached + short first streaming chunk + Android device TTS when cloud OFF/voice unset; backup disabled and call awareness receiver non-exported"
             echo "unit_tests=$(cat apk-unit-tests.txt)"
             echo "commit=${GITHUB_SHA}"
             echo "run_id=${GITHUB_RUN_ID}"
           } > apk-verification.txt
           cat apk-verification.txt
-          cp "$APK" Devi-Gemini-3.6.1-gemini-fasttest-debug.apk
+          cp "$APK" Devi-Gemini-3.6.2-gemini-fixes-debug.apk
 
-      - name: Upload verified DEVI Heartbeat 3.6.1 FastTest APK
+      - name: Upload verified DEVI Heartbeat 3.6.2 Fixes APK
         uses: actions/upload-artifact@v4
         with:
-          name: Devi-Gemini-3.6.1-gemini-fasttest-${{ github.run_number }}
+          name: Devi-Gemini-3.6.2-gemini-fixes-${{ github.run_number }}
           path: |
-            heartbeat/Devi-Gemini-3.6.1-gemini-fasttest-debug.apk
+            heartbeat/Devi-Gemini-3.6.2-gemini-fixes-debug.apk
             heartbeat/apk-sha256.txt
             heartbeat/apk-badging.txt
             heartbeat/apk-signature.txt
