@@ -18,7 +18,8 @@
    "ai.model_catalog": {action:"list_models", params:{}},
    "engine.antigem": {action:"status", params:{}},
    "files.workspace": {action:"list", params:{path:""}},
-   "projects.workspace": {action:"list_projects", params:{}}
+   "projects.workspace": {action:"list_projects", params:{}},
+   "terminal.shell": {action:"run_command", params:{command:"echo devi-shell-ok", timeoutMs:5000}}
  };
 
  let tools = [];

@@ -64,8 +64,11 @@ import java.io.InputStreamReader;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Locale;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends ComponentActivity {
     private static final int REQ_AUDIO_PERMISSION = 103;
@@ -88,6 +91,7 @@ public class MainActivity extends ComponentActivity {
         new java.util.concurrent.atomic.AtomicInteger(7000);
     private volatile String pendingLocationQuestion;
     private volatile boolean geminiConnectionVerified = false;
+    private AlertDialog pendingShellConsentDialog;
     private volatile java.util.List<GeminiModelCatalog.Model> discoveredTextModels;
     private volatile java.util.List<GeminiVoiceCatalog.Voice> discoveredVoices;
     private volatile boolean geminiTtsVerified = false;
@@ -1009,9 +1013,14 @@ public class MainActivity extends ComponentActivity {
             return "असफल: " + id + " के लिए '" + act
                 + "' action registered नहीं है";
         }
-        if (tool.consentRequired && !values.optBoolean("consent", false)) {
+        // Never trust a "consent" flag supplied by the model or tool payload.
+        // Terminal shell handles consent with a real Android user dialog in
+        // handleAntiGemTool(); any other consent-gated tool stays fail-closed.
+        boolean handlesUserConsent = id.equals("terminal.shell")
+            && act.equals("run_command");
+        if (tool.consentRequired && !handlesUserConsent) {
             return "CONSENT_REQUIRED: " + tool.name
-                + " के लिए user की अनुमति जरूरी है; संबंधित page खोलकर बटन दबाएँ।";
+                + " के लिए असली user consent flow इस build में नहीं है।";
         }
 
         try {
@@ -1283,6 +1292,11 @@ public class MainActivity extends ComponentActivity {
                     String command = values.optString("command", "").trim();
                     if (command.isEmpty()) return "असफल: command जरूरी है";
                     long timeout = values.optLong("timeoutMs", 15000L);
+                    if (timeout <= 0) timeout = 15000L;
+                    if (timeout > 60000L) timeout = 60000L;
+                    if (!requestShellConsent(command, timeout)) {
+                        return "असफल: user ने shell command की अनुमति नहीं दी (या consent dialog timeout हो गया)";
+                    }
                     return "सफल: " + antiGemEngine.shellRun(command, timeout);
                 }
                 default:
@@ -1290,6 +1304,77 @@ public class MainActivity extends ComponentActivity {
             }
         } catch (Exception error) {
             return "असफल: " + geminiErrorMessage(error);
+        }
+    }
+
+    /**
+     * Shows a real Android confirmation dialog before one shell command runs.
+     * Any model/payload-supplied "consent" flag is ignored: only an explicit
+     * "Allow once" tap by the user grants permission for this command.
+     */
+    private boolean requestShellConsent(String command, long timeoutMs) {
+        if (isFinishing() || isDestroyed()) return false;
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicBoolean granted = new AtomicBoolean(false);
+        final AlertDialog[] dialogRef = new AlertDialog[1];
+
+        String raw = command == null ? "" : command.trim();
+        if (raw.length() > 1200) raw = raw.substring(0, 1200) + "\n…(truncated)";
+        final String preview = raw;
+
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) {
+                latch.countDown();
+                return;
+            }
+            try {
+                AlertDialog dialog = new AlertDialog.Builder(this)
+                    .setTitle("Shell command चलाने की अनुमति?")
+                    .setMessage("AntiGem engine इस command को app sandbox में "
+                        + "/system/bin/sh -c से चलाना चाहता है:\n\n"
+                        + preview + "\n\nTimeout: " + timeoutMs
+                        + " ms\n\nयह command इसी device पर app की अनुमतियों से चलेगी।")
+                    .setPositiveButton("Allow once", (d, w) -> granted.set(true))
+                    .setNegativeButton("Deny", (d, w) -> { })
+                    .setOnDismissListener(d -> latch.countDown())
+                    .create();
+                dialog.setCanceledOnTouchOutside(false);
+                dialogRef[0] = dialog;
+                pendingShellConsentDialog = dialog;
+                dialog.show();
+            } catch (Exception error) {
+                latch.countDown();
+            }
+        });
+
+        boolean allowed = false;
+        try {
+            if (latch.await(60, TimeUnit.SECONDS)) {
+                allowed = granted.get();
+            }
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+        } finally {
+            runOnUiThread(() -> {
+                AlertDialog dialog = dialogRef[0];
+                if (pendingShellConsentDialog == dialog) {
+                    pendingShellConsentDialog = null;
+                }
+                if (dialog != null) {
+                    try {
+                        if (dialog.isShowing()) dialog.dismiss();
+                    } catch (Exception ignored) { }
+                }
+            });
+        }
+        return allowed;
+    }
+
+    private void dismissPendingShellConsent() {
+        AlertDialog dialog = pendingShellConsentDialog;
+        pendingShellConsentDialog = null;
+        if (dialog != null) {
+            try { dialog.dismiss(); } catch (Exception ignored) { }
         }
     }
 
@@ -2876,6 +2961,7 @@ public class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        dismissPendingShellConsent();
         stopVoicePreview();
         if (antiGemEngine != null) antiGemEngine.stop();
         apiCheckExecutor.shutdownNow();

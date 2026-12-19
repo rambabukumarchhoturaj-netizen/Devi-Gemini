@@ -28,9 +28,27 @@
   - `projects.workspace` — list/create `web`, `python`, `node`, `kotlin`, `cpp`,
     `blank` projects
   - `terminal.shell` — real `/system/bin/sh -c` execution inside the app
-    sandbox (consent required, timeout, exit code + output)
+    sandbox; each command requires a live Android Allow once / Deny dialog.
+    Model-supplied `consent` fields are ignored. Shell has timeout, exit code
+    and output cap. The Tools page exposes a safe `echo devi-shell-ok` Test
+    button for manual device verification.
 - System status JSON includes an `engine` block; Settings → Connectors renders
   the live tool registry (`toolRegistryJson`).
+
+## Device verification status
+
+- Verified in this environment (Termux/TMP, separate process): bridge health,
+  token rejection/acceptance, file operations, all six project templates and
+  `/system/bin/sh` execution.
+- Verified by JVM unit tests: registry availability, Gemini tool-call protocol
+  parsing/stripping, and that shell tool params do not accept a model consent
+  flag.
+- **Not yet verified on an installed app process:** Android extraction into
+  `nativeLibraryDir`, inside-app `/api/health`, real Gemini WebView tool call,
+  and the Allow/Deny dialog. This environment has no `adb`/root and cannot
+  launch `com.devi.gemini` from Termux (`SecurityException`). Install the debug
+  APK on an arm64 device and use Settings → Connectors → Test for a manual
+  check; live Gemini API end-to-end still needs a device with a valid key.
 
 ## Still unavailable (honestly reported as Unavailable)
 

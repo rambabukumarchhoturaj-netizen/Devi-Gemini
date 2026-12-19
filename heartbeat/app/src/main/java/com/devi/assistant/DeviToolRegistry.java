@@ -368,9 +368,11 @@ public final class DeviToolRegistry {
                 : "Unavailable · /system/bin/sh missing",
             Collections.emptyList(), state.deviceShellAvailable,
             "Android system shell (/system/bin/sh)", state.deviceShellAvailable,
-            list("run_command"), "command, timeoutMs (max 60000), consent=true",
+            list("run_command"),
+            "command, timeoutMs (max 60000); real user confirmation dialog",
             "exit code + stdout/stderr", "AntiGemEngine#shellRun",
-            "User consent; app sandbox permissions", true));
+            "Android Allow/Deny dialog required before each command; app sandbox permissions",
+            true));
 
         tools.add(tool(
             "connector.pc", "PC / Computer Connection", "Connector",
@@ -474,8 +476,9 @@ public final class DeviToolRegistry {
             .append(PROTOCOL_MARKER)
             .append(" {\"tool\":\"<tool id>\",\"action\":\"<action>\",\"params\":{}}\n")
             .append("Rules: use only available tool ids and listed actions; never invent tools, ")
-            .append("actions or parameters; do not claim the action already happened — the app ")
-            .append("verifies permission and consent, then shows the real result. If a tool is ")
+            .append("actions or parameters; never send a consent flag — the app asks the user ")
+            .append("with a real Android Allow/Deny dialog for sensitive actions and then ")
+            .append("shows the real result. Do not claim the action already happened. If a tool is ")
             .append("unavailable, say so and offer the manual step instead.\n");
 
         return text.toString();

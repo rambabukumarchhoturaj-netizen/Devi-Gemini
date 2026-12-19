@@ -151,11 +151,14 @@ public class DeviToolRegistryTest {
         DeviToolRegistry.Tool shell = DeviToolRegistry.find(online, "terminal.shell");
         assertTrue(shell.available);
         assertTrue(shell.consentRequired);
+        assertFalse(shell.params.contains("consent="));
+        assertTrue(shell.conditions.toLowerCase().contains("dialog"));
 
         String context = DeviToolRegistry.aiContext(online);
         assertTrue(context.contains("engine.antigem"));
         assertTrue(context.contains("files.workspace"));
         assertTrue(context.contains("terminal.shell"));
+        assertTrue(context.contains("real Android Allow/Deny dialog"));
 
         // Placeholder connectors stay unavailable until a real backend exists.
         assertFalse(DeviToolRegistry.find(online, "connector.github").available);
