@@ -143,6 +143,11 @@ public class DeviToolRegistryTest {
         assertTrue(files.actions.contains("read"));
         assertTrue(files.actions.contains("write"));
         assertTrue(files.actions.contains("delete"));
+        String fileConditions = files.conditions.toLowerCase();
+        assertTrue(fileConditions.contains("confirmation"));
+        assertTrue(fileConditions.contains("delete"));
+        assertTrue(fileConditions.contains("overwrit"));
+        assertFalse(files.consentRequired);
 
         DeviToolRegistry.Tool projects = DeviToolRegistry.find(online, "projects.workspace");
         assertTrue(projects.available);

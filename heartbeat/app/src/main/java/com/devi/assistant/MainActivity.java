@@ -1445,6 +1445,18 @@ public class MainActivity extends ComponentActivity {
                     if (!values.has("content")) {
                         return "असफल: content field जरूरी है";
                     }
+                    boolean overwrite = false;
+                    try {
+                        overwrite = antiGemEngine.resolveInWorkspace(path).isFile();
+                    } catch (Exception ignored) { }
+                    if (overwrite && !requestFileOperationConsent(
+                            "मौजूदा फाइल overwrite",
+                            path,
+                            "नई content: " + values.optString("content", "").length()
+                                + " chars",
+                            currentToolCancel.get())) {
+                        return "असफल: user ने मौजूदा फाइल overwrite की अनुमति नहीं दी";
+                    }
                     return "सफल: " + antiGemEngine.fileWrite(
                         path, values.optString("content", ""));
                 }
@@ -1458,6 +1470,11 @@ public class MainActivity extends ComponentActivity {
                 case "files.workspace:delete": {
                     String path = values.optString("path", "").trim();
                     if (path.isEmpty()) return "असफल: path जरूरी है";
+                    if (!requestFileOperationConsent(
+                            "फाइल/folder delete", path, "यह action पूर्ववत नहीं होगा",
+                            currentToolCancel.get())) {
+                        return "असफल: user ने delete की अनुमति नहीं दी";
+                    }
                     return "सफल: " + antiGemEngine.fileDelete(path);
                 }
                 case "files.workspace:rename": {
@@ -1466,6 +1483,11 @@ public class MainActivity extends ComponentActivity {
                     if (path.isEmpty() || newPath.isEmpty()) {
                         return "असफल: path और newPath जरूरी हैं";
                     }
+                    if (!requestFileOperationConsent(
+                            "फाइल/folder rename", path,
+                            "नया path: " + newPath, currentToolCancel.get())) {
+                        return "असफल: user ने rename की अनुमति नहीं दी";
+                    }
                     return "सफल: " + antiGemEngine.fileRename(path, newPath);
                 }
                 case "files.workspace:patch": {
@@ -1473,6 +1495,16 @@ public class MainActivity extends ComponentActivity {
                     if (path.isEmpty()) return "असफल: path जरूरी है";
                     if (!values.has("startLine") || !values.has("endLine")) {
                         return "असफल: startLine और endLine जरूरी हैं";
+                    }
+                    if (!requestFileOperationConsent(
+                            "फाइल patch",
+                            path,
+                            "lines " + values.optInt("startLine", 1) + "–"
+                                + values.optInt("endLine", 1) + ", replacement "
+                                + values.optString("replacement", "").length()
+                                + " chars",
+                            currentToolCancel.get())) {
+                        return "असफल: user ने patch की अनुमति नहीं दी";
                     }
                     return "सफल: " + antiGemEngine.filePatch(
                         path,
@@ -1524,6 +1556,29 @@ public class MainActivity extends ComponentActivity {
      * Any model/payload-supplied "consent" flag is ignored: only an explicit
      * "Allow once" tap by the user grants permission for this command.
      */
+    /**
+     * Real user confirmation for sensitive workspace file operations
+     * (delete, rename, patch, overwriting an existing file). Creation and
+     * reads stay prompt-free. Model-supplied consent is never consulted.
+     */
+    private boolean requestFileOperationConsent(String operation, String path,
+                                                String detail,
+                                                DeviToolOrchestrator.CancellationSignal cancel) {
+        String safePath = path == null ? "" : path.trim();
+        if (safePath.length() > 600) safePath = safePath.substring(0, 600) + "…";
+        String extra = detail == null ? "" : detail.trim();
+        if (extra.length() > 600) extra = extra.substring(0, 600) + "…";
+        return requestUserConsent(
+            "फाइल operation की अनुमति?",
+            "AntiGem engine workspace में यह operation करना चाहता है:\n\n"
+                + operation + "\npath: " + safePath
+                + (extra.isEmpty() ? "" : "\n" + extra)
+                + "\n\nयह operation सिर्फ app workspace के अंदर चलेगा।",
+            cancel,
+            "Allow once"
+        );
+    }
+
     private boolean requestShellConsent(String command, long timeoutMs) {
         return requestShellConsent(command, timeoutMs, null);
     }

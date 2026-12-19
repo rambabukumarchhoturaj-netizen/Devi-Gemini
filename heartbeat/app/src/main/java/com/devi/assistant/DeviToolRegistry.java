@@ -343,7 +343,7 @@ public final class DeviToolRegistry {
             list("list", "read", "write", "create", "delete", "rename", "patch", "search"),
             "path (workspace-relative), content, newPath, startLine/endLine/replacement, query",
             "file contents / operation result", "AntiGemEngine#file*",
-            "Engine running; paths restricted to app workspace", false));
+            "Engine running; paths restricted to app workspace; real Android Allow/Deny confirmation required for delete, rename, patch and overwriting existing files", false));
 
         tools.add(tool(
             "projects.workspace", "Project Scaffolding", "Tool",
