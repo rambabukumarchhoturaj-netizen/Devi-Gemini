@@ -1196,6 +1196,10 @@
    if(typeof raw === "string"){
      try{ system = JSON.parse(raw) || {}; }catch(error){ system = {}; }
    }
+   const registryRaw = bridgeCall("toolRegistryJson");
+   if(typeof registryRaw === "string" && window.DEVI_TOOLS){
+     try{ window.DEVI_TOOLS.setState(JSON.parse(registryRaw)); }catch(error){}
+   }
    if(settingsOpen) refresh();
  }
 

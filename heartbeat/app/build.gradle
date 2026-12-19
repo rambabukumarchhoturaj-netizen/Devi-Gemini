@@ -17,6 +17,14 @@ android {
             abiFilters 'arm64-v8a'
         }
     }
+
+    packaging {
+        jniLibs {
+            // Native binaries (including the AntiGem bridge) must be extracted
+            // into nativeLibraryDir so ProcessBuilder can execute them.
+            useLegacyPackaging true
+        }
+    }
 }
 
 dependencies {

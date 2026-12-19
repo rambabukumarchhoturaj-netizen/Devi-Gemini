@@ -7,7 +7,7 @@
  const CATEGORY_ICONS = {
    AI: "✦", Voice: "🎙", Camera: "📷", Location: "📍", Weather: "☀",
    Memory: "✿", UI: "▤", Notifications: "🔔", Battery: "🔋",
-   Connector: "🔌", Tool: "🧰", Files: "📎"
+   Connector: "🔌", Tool: "🧰", Files: "📎", Engine: "⚙", Terminal: "▸"
  };
 
  const TEST_ACTIONS = {
@@ -15,7 +15,10 @@
    "battery.optimization": {action:"status", params:{}},
    "notifications.access": {action:"status", params:{}},
    "memory.local": {action:"list_memory", params:{}},
-   "ai.model_catalog": {action:"list_models", params:{}}
+   "ai.model_catalog": {action:"list_models", params:{}},
+   "engine.antigem": {action:"status", params:{}},
+   "files.workspace": {action:"list", params:{path:""}},
+   "projects.workspace": {action:"list_projects", params:{}}
  };
 
  let tools = [];
@@ -36,6 +39,7 @@
    if(!data) return;
    if(Array.isArray(data.tools)) tools = data.tools;
    if(typeof data.toolContext === "string") context = data.toolContext;
+   else if(typeof data.context === "string") context = data.context;
  }
 
  function runTest(tool){

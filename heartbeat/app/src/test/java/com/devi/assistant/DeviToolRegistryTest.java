@@ -119,6 +119,50 @@ public class DeviToolRegistryTest {
     }
 
     @Test
+    public void antiGemEngineToolsFollowLiveBackendState() {
+        DeviToolRegistry.Environment env = new DeviToolRegistry.Environment();
+
+        List<DeviToolRegistry.Tool> offline = DeviToolRegistry.build(env);
+        for (String id : new String[]{"engine.antigem", "files.workspace",
+                "projects.workspace", "terminal.shell"}) {
+            DeviToolRegistry.Tool tool = DeviToolRegistry.find(offline, id);
+            assertNotNull(id, tool);
+            assertFalse(id, tool.available);
+        }
+
+        env.antiGemReady = true;
+        env.deviceShellAvailable = true;
+        List<DeviToolRegistry.Tool> online = DeviToolRegistry.build(env);
+
+        DeviToolRegistry.Tool engine = DeviToolRegistry.find(online, "engine.antigem");
+        assertTrue(engine.available);
+        assertTrue(engine.actions.contains("status"));
+
+        DeviToolRegistry.Tool files = DeviToolRegistry.find(online, "files.workspace");
+        assertTrue(files.available);
+        assertTrue(files.actions.contains("read"));
+        assertTrue(files.actions.contains("write"));
+        assertTrue(files.actions.contains("delete"));
+
+        DeviToolRegistry.Tool projects = DeviToolRegistry.find(online, "projects.workspace");
+        assertTrue(projects.available);
+        assertTrue(projects.actions.contains("create_project"));
+
+        DeviToolRegistry.Tool shell = DeviToolRegistry.find(online, "terminal.shell");
+        assertTrue(shell.available);
+        assertTrue(shell.consentRequired);
+
+        String context = DeviToolRegistry.aiContext(online);
+        assertTrue(context.contains("engine.antigem"));
+        assertTrue(context.contains("files.workspace"));
+        assertTrue(context.contains("terminal.shell"));
+
+        // Placeholder connectors stay unavailable until a real backend exists.
+        assertFalse(DeviToolRegistry.find(online, "connector.github").available);
+        assertFalse(DeviToolRegistry.find(online, "tool.apk_builder").available);
+    }
+
+    @Test
     public void parsesToolCallFromAnswer() {
         String answer = "ठीक है, Chat खोल रही हूँ।\n"
             + "DEVI_TOOL_CALL {\"tool\":\"ui.navigation\",\"action\":\"open_page\","

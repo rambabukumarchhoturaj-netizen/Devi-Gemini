@@ -130,6 +130,7 @@ public class MainActivity extends ComponentActivity {
     private DeviDailyLifeManager dailyLifeManager;
     private DeviLocalModelClient localModelClient;
     private DeviLocalMindClient localMindClient;
+    private AntiGemEngine antiGemEngine;
     private android.widget.CheckBox localModelCheckBox;
     private int bg = Color.rgb(245, 243, 251);
     private int panel = Color.WHITE;
@@ -158,6 +159,8 @@ public class MainActivity extends ComponentActivity {
         localModelClient = new DeviLocalModelClient(this);
         localMindClient = new DeviLocalMindClient(this);
         dailyLifeManager.restoreAll();
+        antiGemEngine = AntiGemEngine.get(this);
+        antiGemEngine.startAsync();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
         if (themePalette.isLight()) {
@@ -839,6 +842,8 @@ public class MainActivity extends ComponentActivity {
         env.internetAvailable = internetAvailable();
         // Gemini chat attachments are still picker-only in this build.
         env.attachmentUploadSupported = false;
+        env.antiGemReady = antiGemEngine != null && antiGemEngine.isReady();
+        env.deviceShellAvailable = AntiGemEngine.deviceShellAvailable();
         return env;
     }
 
@@ -946,12 +951,22 @@ public class MainActivity extends ComponentActivity {
                 .put("manualLat", prefs.getString("weather_manual_lat", ""))
                 .put("manualLon", prefs.getString("weather_manual_lon", ""));
 
+            JSONObject engine = new JSONObject()
+                .put("ready", antiGemEngine != null && antiGemEngine.isReady())
+                .put("status", antiGemEngine == null
+                    ? "Unavailable · engine not created"
+                    : antiGemEngine.statusText())
+                .put("workspace", antiGemEngine == null
+                    ? "" : antiGemEngine.workspacePath())
+                .put("deviceShell", env.deviceShellAvailable);
+
             return new JSONObject()
                 .put("type", "system")
                 .put("battery", battery)
                 .put("notifications", notifications)
                 .put("memory", memory)
                 .put("weather", weather)
+                .put("engine", engine)
                 .put("toolsTotal", tools.size())
                 .put("toolsAvailable", available)
                 .put("internet", env.internetAvailable)
@@ -1158,12 +1173,156 @@ public class MainActivity extends ComponentActivity {
                         + (prefs.getBoolean("wake_word_enabled", false)
                             ? "enabled" : "disabled");
                 }
+                case "engine.antigem:status":
+                case "files.workspace:list":
+                case "files.workspace:read":
+                case "files.workspace:write":
+                case "files.workspace:create":
+                case "files.workspace:delete":
+                case "files.workspace:rename":
+                case "files.workspace:patch":
+                case "files.workspace:search":
+                case "projects.workspace:list_projects":
+                case "projects.workspace:create_project":
+                case "terminal.shell:run_command": {
+                    return handleAntiGemTool(id, act, values);
+                }
                 default:
                     return "असफल: इस action का executor इस build में नहीं है";
             }
         } catch (Exception error) {
             return "असफल: " + geminiErrorMessage(error);
         }
+    }
+
+    /**
+     * Executes real AntiGem engine tools. Files are restricted to the app
+     * workspace; the shell is the Android app sandbox shell.
+     */
+    private String handleAntiGemTool(String id, String act, JSONObject values) {
+        if (antiGemEngine == null) {
+            return "असफल: AntiGem engine initialize नहीं हुआ";
+        }
+        try {
+            switch (id + ":" + act) {
+                case "engine.antigem:status": {
+                    return "सफल: " + antiGemEngine.statusText()
+                        + "\nworkspace: " + antiGemEngine.workspacePath()
+                        + "\ndevice shell: " + (AntiGemEngine.deviceShellAvailable()
+                            ? "/system/bin/sh" : "missing");
+                }
+                case "files.workspace:list": {
+                    String raw = antiGemEngine.fileList(
+                        values.optString("path", ""));
+                    return "सफल: workspace list\n" + summarizeWorkspaceTree(raw);
+                }
+                case "files.workspace:read": {
+                    String path = values.optString("path", "").trim();
+                    if (path.isEmpty()) return "असफल: path जरूरी है";
+                    String content = antiGemEngine.fileRead(path);
+                    return "सफल: " + path + "\n" + truncateToolText(content, 12000);
+                }
+                case "files.workspace:write": {
+                    String path = values.optString("path", "").trim();
+                    if (path.isEmpty()) return "असफल: path जरूरी है";
+                    if (!values.has("content")) {
+                        return "असफल: content field जरूरी है";
+                    }
+                    return "सफल: " + antiGemEngine.fileWrite(
+                        path, values.optString("content", ""));
+                }
+                case "files.workspace:create": {
+                    String path = values.optString("path", "").trim();
+                    if (path.isEmpty()) return "असफल: path जरूरी है";
+                    boolean dir = values.optBoolean("directory",
+                        values.optBoolean("isDir", false));
+                    return "सफल: " + antiGemEngine.fileCreate(path, dir);
+                }
+                case "files.workspace:delete": {
+                    String path = values.optString("path", "").trim();
+                    if (path.isEmpty()) return "असफल: path जरूरी है";
+                    return "सफल: " + antiGemEngine.fileDelete(path);
+                }
+                case "files.workspace:rename": {
+                    String path = values.optString("path", "").trim();
+                    String newPath = values.optString("newPath", "").trim();
+                    if (path.isEmpty() || newPath.isEmpty()) {
+                        return "असफल: path और newPath जरूरी हैं";
+                    }
+                    return "सफल: " + antiGemEngine.fileRename(path, newPath);
+                }
+                case "files.workspace:patch": {
+                    String path = values.optString("path", "").trim();
+                    if (path.isEmpty()) return "असफल: path जरूरी है";
+                    if (!values.has("startLine") || !values.has("endLine")) {
+                        return "असफल: startLine और endLine जरूरी हैं";
+                    }
+                    return "सफल: " + antiGemEngine.filePatch(
+                        path,
+                        values.optInt("startLine", 1),
+                        values.optInt("endLine", 1),
+                        values.optString("replacement", ""));
+                }
+                case "files.workspace:search": {
+                    String query = values.optString("query", "").trim();
+                    if (query.isEmpty()) return "असफल: query जरूरी है";
+                    String raw = antiGemEngine.fileSearch(query);
+                    return "सफल: search results\n" + truncateToolText(raw, 8000);
+                }
+                case "projects.workspace:list_projects": {
+                    String raw = antiGemEngine.projectList();
+                    return "सफल: projects\n" + truncateToolText(raw, 8000);
+                }
+                case "projects.workspace:create_project": {
+                    String name = values.optString("name", "").trim();
+                    if (name.isEmpty()) return "असफल: project name जरूरी है";
+                    return "सफल: " + antiGemEngine.projectCreate(
+                        name, values.optString("template", "web"));
+                }
+                case "terminal.shell:run_command": {
+                    String command = values.optString("command", "").trim();
+                    if (command.isEmpty()) return "असफल: command जरूरी है";
+                    long timeout = values.optLong("timeoutMs", 15000L);
+                    return "सफल: " + antiGemEngine.shellRun(command, timeout);
+                }
+                default:
+                    return "असफल: AntiGem action registered नहीं है";
+            }
+        } catch (Exception error) {
+            return "असफल: " + geminiErrorMessage(error);
+        }
+    }
+
+    private static String summarizeWorkspaceTree(String raw) {
+        try {
+            JSONArray array = new JSONArray(raw);
+            if (array.length() == 0) return "(workspace खाली है)";
+            StringBuilder text = new StringBuilder();
+            for (int i = 0; i < array.length(); i++) {
+                JSONObject node = array.optJSONObject(i);
+                if (node == null) continue;
+                String name = node.optString("name", "?");
+                boolean isDir = node.optBoolean("isDir", false);
+                long size = node.optLong("size", 0L);
+                text.append(isDir ? "[dir]  " : "[file] ")
+                    .append(name)
+                    .append(isDir ? "/" : " (" + size + " bytes)")
+                    .append('\n');
+                if (text.length() > 8000) {
+                    text.append("…(list truncated)");
+                    break;
+                }
+            }
+            return text.length() == 0 ? "(कोई entry नहीं)" : text.toString().trim();
+        } catch (Exception error) {
+            return truncateToolText(raw, 8000);
+        }
+    }
+
+    private static String truncateToolText(String value, int max) {
+        if (value == null) return "";
+        if (value.length() <= max) return value;
+        return value.substring(0, max) + "\n…(truncated)";
     }
 
     private void openNotificationSettings() {
@@ -2718,6 +2877,7 @@ public class MainActivity extends ComponentActivity {
     @Override
     protected void onDestroy() {
         stopVoicePreview();
+        if (antiGemEngine != null) antiGemEngine.stop();
         apiCheckExecutor.shutdownNow();
         wakeWordSetupExecutor.shutdownNow();
         voiceLive = false;

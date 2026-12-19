@@ -41,6 +41,8 @@ public final class DeviToolRegistry {
         public boolean manualWeatherCity;
         public boolean internetAvailable;
         public boolean attachmentUploadSupported;
+        public boolean antiGemReady;
+        public boolean deviceShellAvailable;
     }
 
     public static final class Tool {
@@ -315,6 +317,60 @@ public final class DeviToolRegistry {
             list("status", "request_exemption"), "none",
             "optimization status", "MainActivity#requestBatteryExemption",
             "User system dialog", false));
+
+        tools.add(tool(
+            "engine.antigem", "AntiGem Execution Engine", "Engine",
+            "ऐप के अंदर चलने वाला असली AntiGem Go bridge (workspace files, project scaffolding)।",
+            state.antiGemReady,
+            state.antiGemReady
+                ? "Available · engine running"
+                : "Unavailable · engine starting/failed",
+            Collections.emptyList(), state.antiGemReady,
+            "AntiGem bridge · 127.0.0.1 (token-protected)", state.antiGemReady,
+            list("status"), "none",
+            "engine status / workspace path", "AntiGemEngine#statusText",
+            "App-private engine binary; localhost only", false));
+
+        tools.add(tool(
+            "files.workspace", "Workspace Files", "Files",
+            "ऐप workspace में फाइलें पढ़ना, लिखना, बनाना, rename/delete, search और folder list करना।",
+            state.antiGemReady,
+            state.antiGemReady
+                ? "Available · workspace sandbox ready"
+                : "Unavailable · AntiGem engine not running",
+            Collections.emptyList(), state.antiGemReady,
+            "AntiGem bridge file API", state.antiGemReady,
+            list("list", "read", "write", "create", "delete", "rename", "patch", "search"),
+            "path (workspace-relative), content, newPath, startLine/endLine/replacement, query",
+            "file contents / operation result", "AntiGemEngine#file*",
+            "Engine running; paths restricted to app workspace", false));
+
+        tools.add(tool(
+            "projects.workspace", "Project Scaffolding", "Tool",
+            "AntiGem bridge से web/python/node/kotlin/cpp/blank project बनाना और list करना।",
+            state.antiGemReady,
+            state.antiGemReady
+                ? "Available · project templates ready"
+                : "Unavailable · AntiGem engine not running",
+            Collections.emptyList(), state.antiGemReady,
+            "AntiGem bridge project API", state.antiGemReady,
+            list("list_projects", "create_project"),
+            "name, template (web|python|node|kotlin|cpp|blank)",
+            "project path and created files", "AntiGemEngine#project*",
+            "Engine running; project बनता है workspace के अंदर", false));
+
+        tools.add(tool(
+            "terminal.shell", "Device Shell", "Terminal",
+            "ऐप sandbox में /system/bin/sh से असली command चलाना (Toybox shell; आउटपुट + exit code)।",
+            state.deviceShellAvailable,
+            state.deviceShellAvailable
+                ? "Available · /system/bin/sh ready"
+                : "Unavailable · /system/bin/sh missing",
+            Collections.emptyList(), state.deviceShellAvailable,
+            "Android system shell (/system/bin/sh)", state.deviceShellAvailable,
+            list("run_command"), "command, timeoutMs (max 60000), consent=true",
+            "exit code + stdout/stderr", "AntiGemEngine#shellRun",
+            "User consent; app sandbox permissions", true));
 
         tools.add(tool(
             "connector.pc", "PC / Computer Connection", "Connector",
