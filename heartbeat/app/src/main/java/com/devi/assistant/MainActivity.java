@@ -91,7 +91,11 @@ public class MainActivity extends ComponentActivity {
         new java.util.concurrent.atomic.AtomicInteger(7000);
     private volatile String pendingLocationQuestion;
     private volatile boolean geminiConnectionVerified = false;
-    private AlertDialog pendingShellConsentDialog;
+    private final java.util.Set<AlertDialog> pendingConsentDialogs =
+        java.util.Collections.synchronizedSet(new java.util.HashSet<>());
+    private final java.util.concurrent.atomic.AtomicReference<
+        DeviToolOrchestrator.CancellationSignal> activeRequestCancel =
+        new java.util.concurrent.atomic.AtomicReference<>();
     private volatile java.util.List<GeminiModelCatalog.Model> discoveredTextModels;
     private volatile java.util.List<GeminiVoiceCatalog.Voice> discoveredVoices;
     private volatile boolean geminiTtsVerified = false;
@@ -690,6 +694,57 @@ public class MainActivity extends ComponentActivity {
         }
 
         @android.webkit.JavascriptInterface
+        public String consentStateJson() {
+            return buildConsentJson().toString();
+        }
+
+        @android.webkit.JavascriptInterface
+        public void setConsentFlag(String flag, boolean enabled) {
+            final String which = flag == null ? ""
+                : flag.trim().toLowerCase(Locale.ROOT);
+            if (!which.equals("cloud") && !which.equals("paid")) {
+                sendGeminiMessage("अज्ञात consent विकल्प।", true);
+                return;
+            }
+            final boolean isCloud = which.equals("cloud");
+            apiCheckExecutor.execute(() -> {
+                String prefKey = isCloud ? "cloud_use_consent" : "paid_api_consent";
+                if (!enabled) {
+                    prefs.edit().putBoolean(prefKey, false).apply();
+                    sendGeminiState(isCloud
+                        ? "Cloud consent OFF कर दी गई।"
+                        : "Paid API consent OFF कर दी गई।");
+                    return;
+                }
+                if (prefs.getBoolean(prefKey, false)) {
+                    sendGeminiState("Consent पहले से ON है।");
+                    return;
+                }
+                String title = isCloud
+                    ? "Cloud / Gemini API use consent ON करें?"
+                    : "Paid Gemini API consent ON करें?";
+                String message = isCloud
+                    ? "Cloud consent ON करने पर आपके chat/voice संदेश, ज़रूरत पर "
+                        + "image और tool results आपकी saved Gemini API key से "
+                        + "Google Gemini API पर भेजे जा सकेंगे।\n\n"
+                        + "Paid API consent अलग toggle है; दोनों ON होने पर ही "
+                        + "Cloud chat/voice चलेगा। इसे Settings में कभी भी OFF करें।"
+                    : "Paid API consent ON करने पर आप अपनी Gemini API key/plan के "
+                        + "अनुसार Google की billing/charges स्वीकार करते हैं।\n\n"
+                        + "Cloud use consent अलग toggle है; दोनों ON होने पर ही "
+                        + "Cloud request भेजी जाएगी। इसे Settings में कभी भी OFF करें।";
+                if (requestUserConsent(title, message, null, "Allow")) {
+                    prefs.edit().putBoolean(prefKey, true).apply();
+                    sendGeminiState(isCloud
+                        ? "Cloud consent ON हो गई।"
+                        : "Paid API consent ON हो गई।");
+                } else {
+                    sendGeminiState("Consent नहीं दी गई; toggle OFF रहेगा।");
+                }
+            });
+        }
+
+        @android.webkit.JavascriptInterface
         public String toolRegistryJson() {
             try {
                 DeviToolRegistry.Environment env = toolEnvironment();
@@ -971,6 +1026,7 @@ public class MainActivity extends ComponentActivity {
                 .put("memory", memory)
                 .put("weather", weather)
                 .put("engine", engine)
+                .put("consent", buildConsentJson())
                 .put("toolsTotal", tools.size())
                 .put("toolsAvailable", available)
                 .put("internet", env.internetAvailable)
@@ -1313,34 +1369,54 @@ public class MainActivity extends ComponentActivity {
      * "Allow once" tap by the user grants permission for this command.
      */
     private boolean requestShellConsent(String command, long timeoutMs) {
-        if (isFinishing() || isDestroyed()) return false;
+        String raw = command == null ? "" : command.trim();
+        if (raw.length() > 1200) raw = raw.substring(0, 1200) + "\n…(truncated)";
+        return requestUserConsent(
+            "Shell command चलाने की अनुमति?",
+            "AntiGem engine इस command को app sandbox में "
+                + "/system/bin/sh -c से चलाना चाहता है:\n\n"
+                + raw + "\n\nTimeout: " + timeoutMs
+                + " ms\n\nयह command इसी device पर app की अनुमतियों से चलेगी।",
+            null,
+            "Allow once"
+        );
+    }
+
+    /**
+     * Blocking wrapper around a real Android AlertDialog. Must be called from
+     * a background thread. Returns true only when the user taps the positive
+     * button; denial, back/cancel, timeout and request cancellation all fail
+     * closed. Dismisses the dialog cleanly on cancellation or destroy.
+     */
+    private boolean requestUserConsent(String title, String message,
+                                       DeviToolOrchestrator.CancellationSignal cancel,
+                                       String positiveLabel) {
+        if (isFinishing() || isDestroyed()
+                || (cancel != null && cancel.isCancelled())) {
+            return false;
+        }
         final CountDownLatch latch = new CountDownLatch(1);
         final AtomicBoolean granted = new AtomicBoolean(false);
         final AlertDialog[] dialogRef = new AlertDialog[1];
 
-        String raw = command == null ? "" : command.trim();
-        if (raw.length() > 1200) raw = raw.substring(0, 1200) + "\n…(truncated)";
-        final String preview = raw;
-
         runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) {
+            if (isFinishing() || isDestroyed()
+                    || (cancel != null && cancel.isCancelled())) {
                 latch.countDown();
                 return;
             }
             try {
                 AlertDialog dialog = new AlertDialog.Builder(this)
-                    .setTitle("Shell command चलाने की अनुमति?")
-                    .setMessage("AntiGem engine इस command को app sandbox में "
-                        + "/system/bin/sh -c से चलाना चाहता है:\n\n"
-                        + preview + "\n\nTimeout: " + timeoutMs
-                        + " ms\n\nयह command इसी device पर app की अनुमतियों से चलेगी।")
-                    .setPositiveButton("Allow once", (d, w) -> granted.set(true))
+                    .setTitle(title)
+                    .setMessage(message)
+                    .setPositiveButton(positiveLabel == null ? "Allow" : positiveLabel,
+                        (d, w) -> granted.set(true))
                     .setNegativeButton("Deny", (d, w) -> { })
                     .setOnDismissListener(d -> latch.countDown())
                     .create();
                 dialog.setCanceledOnTouchOutside(false);
                 dialogRef[0] = dialog;
-                pendingShellConsentDialog = dialog;
+                pendingConsentDialogs.add(dialog);
                 dialog.show();
             } catch (Exception error) {
                 latch.countDown();
@@ -1348,33 +1424,93 @@ public class MainActivity extends ComponentActivity {
         });
 
         boolean allowed = false;
+        long deadline = System.currentTimeMillis() + 60_000L;
         try {
-            if (latch.await(60, TimeUnit.SECONDS)) {
-                allowed = granted.get();
+            while (System.currentTimeMillis() < deadline) {
+                if (latch.await(250, TimeUnit.MILLISECONDS)) {
+                    allowed = granted.get();
+                    break;
+                }
+                if ((cancel != null && cancel.isCancelled())
+                        || isFinishing() || isDestroyed()) {
+                    runOnUiThread(() -> {
+                        AlertDialog dialog = dialogRef[0];
+                        if (dialog != null) {
+                            try { dialog.dismiss(); } catch (Exception ignored) { }
+                        }
+                    });
+                    break;
+                }
             }
         } catch (InterruptedException error) {
             Thread.currentThread().interrupt();
         } finally {
             runOnUiThread(() -> {
                 AlertDialog dialog = dialogRef[0];
-                if (pendingShellConsentDialog == dialog) {
-                    pendingShellConsentDialog = null;
-                }
                 if (dialog != null) {
+                    pendingConsentDialogs.remove(dialog);
                     try {
                         if (dialog.isShowing()) dialog.dismiss();
                     } catch (Exception ignored) { }
                 }
             });
         }
+        if (cancel != null && cancel.isCancelled()) return false;
         return allowed;
     }
 
     private void dismissPendingShellConsent() {
-        AlertDialog dialog = pendingShellConsentDialog;
-        pendingShellConsentDialog = null;
-        if (dialog != null) {
+        java.util.List<AlertDialog> copy;
+        synchronized (pendingConsentDialogs) {
+            copy = new ArrayList<>(pendingConsentDialogs);
+            pendingConsentDialogs.clear();
+        }
+        for (AlertDialog dialog : copy) {
+            if (dialog == null) continue;
             try { dialog.dismiss(); } catch (Exception ignored) { }
+        }
+    }
+
+    /**
+     * One-time real consent prompt shown when Cloud routing is blocked only
+     * because consent flags are missing. Runs on the calling background
+     * thread. On Allow both Cloud and Paid-API consent are saved so the
+     * request can continue; Deny/cancel leaves the route blocked.
+     */
+    private boolean ensureCloudConsentForRoute(DeviCentralMind.Decision decision,
+                                               DeviToolOrchestrator.CancellationSignal cancel) {
+        if (decision == null || !decision.needsCloudConsent()) return true;
+        boolean allowed = requestUserConsent(
+            "Cloud और Gemini API की अनुमति?",
+            "यह request आपकी saved Gemini API key से Google Gemini API "
+                + "(generativelanguage.googleapis.com) पर भेजी जाएगी। "
+                + "आपका संदेश, ज़रूरत पर image और tool results भेजे जा सकते हैं।\n\n"
+                + "Paid API consent का अर्थ: आपके Gemini API plan/quota के अनुसार "
+                + "Google आपसे charges ले सकता है।\n\n"
+                + "Allow दबाने पर Cloud use और Paid API दोनों consent ON होंगी; "
+                + "इन्हें Settings → AI & API या Privacy से कभी भी OFF कर सकते हैं।",
+            cancel,
+            "Allow"
+        );
+        if (allowed) {
+            prefs.edit()
+                .putBoolean("cloud_use_consent", true)
+                .putBoolean("paid_api_consent", true)
+                .apply();
+            sendGeminiState("Cloud और Paid API consent ON हो गई।");
+            return true;
+        }
+        sendGeminiState("Cloud consent नहीं दी गई; request रोक दी गई।");
+        return false;
+    }
+
+    private JSONObject buildConsentJson() {
+        try {
+            return new JSONObject()
+                .put("cloud", prefs.getBoolean("cloud_use_consent", false))
+                .put("paid", prefs.getBoolean("paid_api_consent", false));
+        } catch (Exception error) {
+            return new JSONObject();
         }
     }
 
@@ -1450,6 +1586,7 @@ public class MainActivity extends ComponentActivity {
         JSONObject data = new JSONObject();
         data.put("type", "state");
         data.put("keySaved", !savedGeminiKey().isEmpty());
+        data.put("consent", buildConsentJson());
         data.put("model", savedGeminiModel());
         data.put("chatStatus", geminiApiStatusText());
         data.put("voiceStatus", liveVoiceStatusText());
@@ -2961,6 +3098,8 @@ public class MainActivity extends ComponentActivity {
 
     @Override
     protected void onDestroy() {
+        DeviToolOrchestrator.CancellationSignal cancel = activeRequestCancel.getAndSet(null);
+        if (cancel != null) cancel.cancel();
         dismissPendingShellConsent();
         stopVoicePreview();
         if (antiGemEngine != null) antiGemEngine.stop();

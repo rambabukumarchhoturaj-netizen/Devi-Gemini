@@ -75,6 +75,14 @@
    return "status-error";
  }
 
+ function consentOn(flag){
+   return !!(state.consent && state.consent[flag] === true);
+ }
+
+ function consentLabel(flag){
+   return consentOn(flag) ? "ON" : "OFF";
+ }
+
  function setNote(text, error){
    noteText = text || "";
    noteError = !!error;
@@ -292,6 +300,20 @@
         ${statusRow("Internet", "aiInternet",
           system.internet === true ? "Available" : "Unavailable",
           system.internet === true ? "Available" : "Unavailable")}
+        ${statusRow("Cloud consent", "aiCloudConsent",
+          consentLabel("cloud"), consentLabel("cloud"))}
+        ${statusRow("Paid API consent", "aiPaidConsent",
+          consentLabel("paid"), consentLabel("paid"))}
+      </section>
+      <section class="devi-settings-card">
+        <h3>Cloud / API Consent</h3>
+        <p class="devi-small-note">Cloud request (Gemini API + tool results) के लिए
+        Cloud use और Paid API दोनों consent जरूरी हैं। ON करते समय असली Android
+        confirmation dialog खुलेगा; OFF करने पर तुरंत रुक जाएगा।</p>
+        <div class="devi-action-row">
+          ${actionButton("Cloud consent ON/OFF", "aiCloudConsentToggle")}
+          ${actionButton("Paid API consent ON/OFF", "aiPaidConsentToggle")}
+        </div>
       </section>
       <div class="devi-tile-list">
         ${tile("🔑", "Gemini API", "Key setup, connection test और disconnect", "ai/gemini")}
@@ -586,6 +608,20 @@
           </div>`).join("")}
       </section>
       <section class="devi-settings-card">
+        <h3>Cloud / API Consent</h3>
+        ${statusRow("Cloud consent", "privacyCloudConsent",
+          consentLabel("cloud"), consentLabel("cloud"))}
+        ${statusRow("Paid API consent", "privacyPaidConsent",
+          consentLabel("paid"), consentLabel("paid"))}
+        <div class="devi-action-row">
+          ${actionButton("Cloud consent ON/OFF", "privacyCloudConsentToggle")}
+          ${actionButton("Paid API consent ON/OFF", "privacyPaidConsentToggle")}
+        </div>
+        <p class="devi-small-note">Chat/voice, ज़रूरत पर image और AntiGem tool
+        results Gemini API को भेजे जाते हैं। हर ON request पर असली Android
+        Allow/Deny dialog दिखता है; model या JS से consent flag trusted नहीं होता।</p>
+      </section>
+      <section class="devi-settings-card">
         <h3>Data नियम</h3>
         <p class="devi-small-note">• Gemini API key Keystore-encrypted storage में
         रहती है और कभी JS/logs में नहीं जाती।</p>
@@ -772,6 +808,15 @@
    if(el("homeOpenHome")){
      el("homeOpenHome").onclick = ()=> window.goHome();
    }
+
+   ["aiCloudConsentToggle","privacyCloudConsentToggle"].forEach(id=>{
+     if(el(id)) el(id).onclick = ()=> bridgeCall(
+       "setConsentFlag", "cloud", !consentOn("cloud"));
+   });
+   ["aiPaidConsentToggle","privacyPaidConsentToggle"].forEach(id=>{
+     if(el(id)) el(id).onclick = ()=> bridgeCall(
+       "setConsentFlag", "paid", !consentOn("paid"));
+   });
 
    if(el("geminiDisconnect")){
      el("geminiDisconnect").onclick = ()=> bridgeCall("clearGeminiKey");
@@ -1081,6 +1126,12 @@
        system.internet === true ? "Available" : "Unavailable");
    }
 
+   ["aiCloudConsent","privacyCloudConsent"].forEach(id=>{
+     setText(id, consentLabel("cloud"), consentLabel("cloud"));
+   });
+   ["aiPaidConsent","privacyPaidConsent"].forEach(id=>{
+     setText(id, consentLabel("paid"), consentLabel("paid"));
+   });
    setText("geminiKeyState2",
      state.keySaved ? "API key encrypted storage में सेव है।"
        : "API key सेव नहीं है।",
