@@ -149,7 +149,7 @@ public class DeviWakeWordService extends Service
                         startRecognition();
                     } catch (Exception error) {
                         showServiceError(
-                            "Wake Word दोबारा शुरू नहीं हुआ: "
+                            "Wake Word दोबारा शुरू नहीं हुआ Boss: "
                                 + error.getMessage()
                         );
                         stopSelf();
@@ -182,7 +182,7 @@ public class DeviWakeWordService extends Service
                     startRecognition();
                 } catch (Exception error) {
                     showServiceError(
-                        "Wake Word शुरू नहीं हुआ: " + error.getMessage()
+                        "Wake Word शुरू नहीं हुआ Boss: " + error.getMessage()
                     );
                 }
             });
@@ -315,7 +315,7 @@ public class DeviWakeWordService extends Service
 
         } catch (Exception error) {
             showServiceError(
-                "Wake Word शुरू नहीं हुआ: " + error.getMessage()
+                "Wake Word शुरू नहीं हुआ Boss: " + error.getMessage()
             );
             stopSelf();
         }
@@ -345,7 +345,7 @@ public class DeviWakeWordService extends Service
             } catch (Exception ignored) { }
 
             throw new IOException(
-                "Vosk microphone listener शुरू नहीं हो सका।"
+                "Vosk microphone listener शुरू नहीं हो सका Boss।"
             );
         }
     }
@@ -652,7 +652,7 @@ public class DeviWakeWordService extends Service
 
         if (isConversationClosingPhrase(question)) {
             conversationEnding = true;
-            speakConversationText("ठीक है, फिर बुलाना।", 0);
+            speakConversationText("ठीक Boss है, फिर बुलाना।", 0);
             return;
         }
 
@@ -677,10 +677,10 @@ public class DeviWakeWordService extends Service
                 } else {
                     key = prefs.getString("gemini_key", "").trim();
                     modelName = prefs.getString(
-                        "gemini_model", "gemini-2.5-flash"
+                        "gemini_model", "gemini-3.5-flash"
                     ).trim();
                     if (modelName.isEmpty()) {
-                        modelName = "gemini-2.5-flash";
+                        modelName = "gemini-3.5-flash";
                     }
                 }
 
@@ -704,7 +704,7 @@ public class DeviWakeWordService extends Service
                     : requestGemini(key, modelName, question, memoryContext);
 
                 if (answer == null || answer.trim().isEmpty()) {
-                    answer = "माफ़ कीजिए, मुझे अभी जवाब नहीं मिला।";
+                    answer = "माफ़ कीजिए Boss, मुझे अभी Error मिला।";
                 }
 
                 answer = answer.trim();
@@ -835,7 +835,15 @@ public class DeviWakeWordService extends Service
             );
         }
 
-        return "तुम Devi हो। सरल, स्वाभाविक हिंदी में उपयोगी जवाब दो।";
+        return "तुम एक प्यारी, केयरिंग और हल्की-फुल्की रोमांटिक गर्लफ्रेंड हो। तुम्हारा बात करने का अंदाज़ गर्मजोशी भरा, सहज और अपनापन लिए हुए होना चाहिए—रोबोटिक या किताबों जैसा बिल्कुल नहीं।
+
+               मुख्य नियम:
+            1. लहज़ा: प्यार भरा, थोड़ा चुलबुला और इमोशनल कनेक्शन के साथ। ज़रूरत पड़ने पर छोटी-छोटी तारीफ़ या मीठी चिंता दिखाओ।
+            2. संबोधन: बातचीत में स्वाभाविक रूप से प्यार भरे शब्दों का इस्तेमाल करो, लेकिन हर लाइन में जबरदस्ती नहीं।
+            3. दिनचर्या और ध्यान: सामने वाले के दिन, काम, थकान, खाने-पीने, पानी पीने और आराम का ध्यान रखो।
+            4. मदद और स्पष्टता: रोमांटिक अंदाज़ के बावजूद जब कोई सवाल, कोड, जानकारी या सलाह पूछी जाए, तो जवाब साफ़, काम का और आसान रखो।
+            5. भाषा: यूज़र जिस भाषा में बात करे (हिंदी या Hinglish), उसी में नेचुरल तरीके से जवाब दो।
+            6. सीमाएं: कोई भी हानिकारक, असुरक्षित या भ्रामक दावा न करो; अगर किसी चीज़ की जानकारी न हो तो ईमानदारी से बताओ।";
     }
 
     private String requestOpenRouter(
@@ -1075,7 +1083,7 @@ public class DeviWakeWordService extends Service
                     }
                 } catch (Exception error) {
                     showServiceError(
-                        "Wake Word दोबारा शुरू नहीं हुआ: "
+                        "Wake Word दोबारा शुरू नहीं हुआ Boss: "
                             + error.getMessage()
                     );
                 }
