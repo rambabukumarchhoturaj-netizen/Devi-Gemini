@@ -162,6 +162,12 @@ public class MainActivity extends ComponentActivity {
     }
 
     private GradientDrawable pillCard(int fillColor, int strokeColor, float radiusDp, int strokeDp) {
+ GradientDrawable d = new GradientDrawable();
+ d.setColor(fillColor);
+ d.setCornerRadius(dp((int) radiusDp));
+ d.setStroke(dp(strokeDp), strokeColor);
+ return d;
+    }
         GradientDrawable d = new GradientDrawable();
         d.setColor(fillColor);
         d.setCornerRadius(dp((int) radiusDp));
@@ -273,8 +279,10 @@ public class MainActivity extends ComponentActivity {
         energyBadge.setGravity(Gravity.CENTER);
         energyBadge.setPadding(dp(14), dp(8), dp(14), dp(8));
         energyBadge.setBackground(pillCard(cardWhite, Color.WHITE, 16, 1));
-        int energyVal = prefs.getInt("energy_level", 100);
         energyText = makeText("⚡ " + energyVal, 16, textDark, true);
+        BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+        int energyVal = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : 100;
+        
         TextView energySub = makeText("Energy", 12, textMuted, false);
         energyBadge.addView(energyText);
         energyBadge.addView(energySub);
@@ -915,7 +923,7 @@ public class MainActivity extends ComponentActivity {
         workspaceBody.addView(addElevenVoiceBtn, addBtnP);
 
         EditText testPhrase = new EditText(this);
-        testPhrase.setText("नमस्ते! मैं देवी हूँ, बताओ आज क्या हाल है?");
+        testPhrase.setText("नमस्ते! मैं देवी हूँ, बताओ BOSS आज क्या हाल है?");
         testPhrase.setTextColor(textDark);
         testPhrase.setBackground(pillCard(cardWhite, Color.WHITE, 14, 1));
         testPhrase.setPadding(dp(12), dp(10), dp(12), dp(10));
