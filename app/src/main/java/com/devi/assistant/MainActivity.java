@@ -19,6 +19,7 @@ import android.location.Location;
 import android.location.LocationManager;
 import android.media.MediaPlayer;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -162,12 +163,6 @@ public class MainActivity extends ComponentActivity {
     }
 
     private GradientDrawable pillCard(int fillColor, int strokeColor, float radiusDp, int strokeDp) {
- GradientDrawable d = new GradientDrawable();
- d.setColor(fillColor);
- d.setCornerRadius(dp((int) radiusDp));
- d.setStroke(dp(strokeDp), strokeColor);
- return d;
-    }
         GradientDrawable d = new GradientDrawable();
         d.setColor(fillColor);
         d.setCornerRadius(dp((int) radiusDp));
@@ -279,10 +274,10 @@ public class MainActivity extends ComponentActivity {
         energyBadge.setGravity(Gravity.CENTER);
         energyBadge.setPadding(dp(14), dp(8), dp(14), dp(8));
         energyBadge.setBackground(pillCard(cardWhite, Color.WHITE, 16, 1));
-        energyText = makeText("⚡ " + energyVal, 16, textDark, true);
         BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
         int energyVal = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : 100;
-        
+        energyText = makeText("⚡ " + energyVal, 16, textDark, true);
+
         TextView energySub = makeText("Energy", 12, textMuted, false);
         energyBadge.addView(energyText);
         energyBadge.addView(energySub);
